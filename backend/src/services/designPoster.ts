@@ -197,8 +197,12 @@ async function onePoster(a: OneAsk): Promise<PosterOption | null> {
     partners: input.sponsors.length
   });
   if (!scene) return null;
-  if (input.kit.contact?.social) scene.copy.social = input.kit.contact.social;
-  if (input.kit.contact?.web) scene.copy.web = input.kit.contact.web.replace(/^https?:\/\//, '').replace(/\/$/, '');
+  const social = input.kit.contact?.social?.trim();
+  const web = input.kit.contact?.web?.trim().replace(/^https?:\/\//, '').replace(/\/$/, '');
+  const bare = (v?: string) => (v || '').toLowerCase().replace(/^@/, '').replace(/^www\./, '');
+  if (social) scene.copy.social = social;
+  // A handle and a website that are the same thing print twice and read as a mistake.
+  if (web && bare(web) !== bare(social)) scene.copy.web = web;
   separateText(scene);
   keepGutters(scene);
 
