@@ -26,7 +26,7 @@ import { FONT_DIR, fontFormatOf, fontStack, customFontFaceCss } from '../design/
 import { buildPage } from '../design/page';
 import { COPY_TOOL, copyPrompt, brandFontShare, measuredScene, posterPrompt, snapColor, variationFor } from '../design/poster';
 import { FAL_MODELS, FAL_PRICES, seedreamSize } from '../services/falService';
-import { htmlSkeleton, readMeasuredText, shapeOf, type MeasuredText } from '../design/measuredText';
+import { htmlSkeleton, readMeasuredText, readOverlayHtml, shapeOf, type MeasuredText } from '../design/measuredText';
 import { IMAGE_USAGE_MODEL_PATTERN, resolveImageModel } from '../lib/imageModels';
 import {
   brandColors,
@@ -477,6 +477,41 @@ async function main() {
         // The shape goes in the log when nothing can be read, so it must name fields and no words.
         !shape.includes('SECRET') && shape.includes('spans'),
       `the measured type is read whatever shape it arrives in ("${a[0].text}")`
+    );
+  }
+
+  // The overlay HTML, which is what the engine actually reads the type out of. Built from the
+  // answer a live run returned: a space of its own, one placed box per line, the colour on an
+  // inner span, and the font slot the brand's file was taken from in font-family.
+  {
+    const html = `<div style="position:relative;width:896px;height:1120px">
+<div style="position:absolute;left:64.0114px;top:66.5px;width:426.0px;height:21.0px;overflow:hidden;white-space:nowrap;font-size:23.0px;font-family:'font_small';font-weight:400;line-height:1.2;letter-spacing:0.282em;text-align:left"><span style="color:#FCFFFF">FOR SMALL BUSINESS OWNERS</span></div>
+<div style="position:absolute;left:66.1526px;top:134.0px;width:581.0px;height:69.0px;font-size:87.0px;font-family:'font_h1';font-weight:800;line-height:1.2;text-align:left"><span style="color:#FCFCFC">Coffee &amp;</span></div>
+<div style="position:absolute;left:64.8597px;top:212.0px;width:342.0px;height:87.0px;font-size:84.0px;font-family:'font_h1';font-weight:800;line-height:1.2;text-align:left"><span style="color:#FCFCFC">Cake Morning</span></div>
+<div style="position:absolute;left:62.0px;top:339.0px;width:400.0px;height:62.0px;font-size:27.0px;font-family:'font_body';font-weight:400;line-height:1.2;text-align:left"><span style="color:#EFEFEF">Free entry, no booking needed</span></div>
+</div>`;
+    const t = readOverlayHtml(html, 1024, 1280);
+    const head = t[0];
+    const eyebrow = t.find((x) => x.tier === 'small');
+    const body = t.find((x) => x.tier === 'body');
+    const apart = readOverlayHtml(
+      `<div style="position:relative;width:896px;height:1120px"><div style="position:absolute;left:60px;top:100px;width:300px;height:60px;font-size:80px;font-family:'font_h1';font-weight:800"><span style="color:#fff">ONE</span></div><div style="position:absolute;left:60px;top:600px;width:300px;height:60px;font-size:80px;font-family:'font_h1';font-weight:800"><span style="color:#fff">TWO</span></div></div>`,
+      1024,
+      1280
+    );
+    check(
+      // A headline broken over two lines is one thing to set, not two.
+      t.length === 3 && head.text === 'Coffee & Cake Morning' &&
+        Math.abs(head.fontSize - 87 * (1024 / 896)) < 0.5 && head.tier === 'h1' && head.bold === true && head.color === '#FCFCFC' &&
+        Math.abs(head.x - 64.8597 * (1024 / 896)) < 0.5 && Math.abs(head.y - 134 * (1280 / 1120)) < 0.5 &&
+        !!eyebrow && !eyebrow.bold && !!body && eyebrow.fontSize < body.fontSize && body.fontSize < head.fontSize &&
+        apart.length === 2 && !readOverlayHtml('', 1024, 1280).length,
+      `the overlay gives a real hierarchy (${t.map((x) => Math.round(x.fontSize)).join(' > ')}px) and the slot each line was set from`
+    );
+    // The slot is the brand's own file, so it is the match itself, not a name to compare.
+    check(
+      brandFontShare(t, [], ['h1', 'h2', 'body', 'small']) === 1 && brandFontShare(t, [], ['h1']) === 1 / 3,
+      'a line set from a slot we sent a font file for counts as the brand’s own type'
     );
   }
 

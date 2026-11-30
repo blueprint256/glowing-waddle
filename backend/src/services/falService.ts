@@ -2,7 +2,7 @@ import mongoose from 'mongoose';
 import sharp from 'sharp';
 import { LLMUsage } from '../models/LLMUsage';
 import { getProviderKey } from './llmService';
-import { htmlSkeleton, readMeasuredText, shapeOf, type MeasuredText } from '../design/measuredText';
+import { htmlSkeleton, readMeasuredText, readOverlayHtml, shapeOf, type MeasuredText } from '../design/measuredText';
 
 /**
  * fal.ai: one key (Settings › AI, or FAL_KEY in .env) for the two models the poster engine runs on.
@@ -240,8 +240,12 @@ export async function layerizeText(o: { image: Buffer; fonts?: BrandFontFile[]; 
   }
   const { out, cost } = await logged<any>(o.userId, o.promptName, FAL_MODELS.layerize, input, 1, 0, 240000);
   const base = await fetchFalImage(out.image || out.background || out.base_image || out.images?.[0]);
+  // The overlay HTML is the better answer and is read first: it states each line's size, weight,
+  // colour and font slot. The measured containers carry boxes and nothing else, so they stand in
+  // only when there is no overlay.
   const blocks = out.text_containers || out.text_blocks || out.containers || out.texts || out.blocks || [];
-  const texts = readMeasuredText(blocks, imgW, imgH);
+  const texts = readOverlayHtml(out.text_html, imgW, imgH);
+  if (!texts.length) texts.push(...readMeasuredText(blocks, imgW, imgH));
   // The overlay HTML, as tags and style only: where the containers state no size, colour or face,
   // this is where they are, and it can be written to a log without a poster's words going with it.
   return { base, texts, cost, raw: out, styleHtml: htmlSkeleton(out.text_html) };

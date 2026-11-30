@@ -62,13 +62,19 @@ Once per run, then once per option (`services/designPoster.ts`, `design/poster.t
    takes a font file **or** a font name, never both: the route refuses a request that sends both,
    so the file wins and the name is only sent when there is no file.
 
-   fal returns the measurement as "containers → items → spans" and documents none of the field
-   names inside, so `design/measuredText.ts` assumes none of them. It walks the answer and takes a
-   node as a measured line when it carries both text and a box, reading style from that node or
-   from the nearest descendant that states it, and it understands boxes given as x/y/width/height,
-   as opposite corners, and as shares of the picture. When it can read nothing, the answer's
-   **shape** — field names only, never a poster's words — is written to the usage log, so a route
-   that changes can be read and fixed rather than guessed at.
+   The route answers twice over, and `design/measuredText.ts` reads the better of the two. Its
+   `text_containers` carry boxes and nothing else — no size, no colour, no face — so a layout read
+   from them alone comes out flat, every block sized from its own box. Its **`text_html`** states,
+   for each line, the box, the size, the weight, the line spacing, the alignment, the colour, and
+   the **font slot** it was set in (`font_h1`, `font_body`…). Those slots are the brand's own files,
+   which is how the engine knows the brand's typeface was used: not by a name the route invents, but
+   by the slot it took the file from. The overlay has a coordinate space of its own, so everything
+   is scaled to the picture's pixels, and the separate lines of one paragraph are joined back into
+   one block, because a headline broken over two lines is one thing to set, not two.
+
+   The containers stand in only when there is no overlay. When neither can be read, the answer's
+   **shape** and the overlay's **style** — field names, tags and CSS, never a poster's words — are
+   written to the usage log, so a route that changes can be read and fixed rather than guessed at.
 3. **The scene, in code.** The text-free picture becomes the backdrop. Each piece of copy is matched
    to its measurement: the largest line is the headline, what sits above it the eyebrow, the largest
    line below it the supporting line, short factual lines the details, a short line low down the

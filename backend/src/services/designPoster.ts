@@ -217,13 +217,13 @@ async function onePoster(a: OneAsk): Promise<PosterOption | null> {
     conceptUrl,
     references: input.photos.map((p) => p.slot)
   });
-  const brandFonts = brandFontShare(measured.texts, a.families);
+  const brandFonts = brandFontShare(measured.texts, a.families, a.fonts.map((f) => f.slot));
   // Whether the brand's own typeface won the match is the one number that says if the font chain is
   // working, so it is recorded on every poster rather than assumed — and recorded as unknown when
   // the measurement doesn't name the face it used. The style of the overlay HTML goes with it,
   // because that is where a route that states no size or face on its containers states them.
   const match = brandFonts === null ? 'not stated by the measurement' : `${Math.round(brandFonts * 100)}% of ${measured.texts.length} lines`;
-  const sizes = measured.texts.slice(0, 6).map((t) => `${Math.round(t.fontSize)}px/${t.fontName || '?'}`).join(', ');
+  const sizes = measured.texts.slice(0, 6).map((t) => `${Math.round(t.fontSize)}px/${t.tier || t.fontName || '?'}`).join(', ');
   await input.log(
     'Design · brand type match',
     'fal/ideogram-layerize',

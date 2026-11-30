@@ -409,7 +409,14 @@ export function measuredScene(a: MeasuredSceneAsk): Scene | null {
  * forces, so this is recorded on every poster instead of assumed — it is the one number that says
  * whether the font chain is doing its job.
  */
-export function brandFontShare(texts: MeasuredText[], families: string[]): number | null {
+export function brandFontShare(texts: MeasuredText[], families: string[], slots: string[] = []): number | null {
+  // A line set from one of the slots we sent a font file for was set in the brand's own typeface:
+  // the slot is the file, so this is the match itself rather than a name to compare.
+  const tiered = texts.filter((t) => t.tier);
+  if (tiered.length) {
+    const supplied = new Set(slots);
+    return supplied.size ? tiered.filter((t) => supplied.has(t.tier!)).length / tiered.length : null;
+  }
   const named = texts.filter((t) => t.fontName);
   // The route need not say which face it used. That is not the brand font losing the match, it is
   // the match being unknowable from the answer, and the two must never be reported as the same.

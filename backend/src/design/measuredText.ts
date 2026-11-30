@@ -31,6 +31,8 @@ export interface MeasuredText {
   role?: string;
   /** The font it matched, and what else it considered — how we see whether the brand font won. */
   fontName?: string;
+  /** Which of the font slots we supplied this line was set in ("h1", "h2", "body", "small"). */
+  tier?: 'h1' | 'h2' | 'body' | 'small';
   fontAlternatives?: string[];
 }
 
@@ -207,4 +209,145 @@ export function htmlSkeleton(html: unknown, max = 1200): string {
     .replace(/\s+/g, ' ')
     .trim()
     .slice(0, max);
+}
+
+// --------------------------------------------------------------- the overlay HTML (what to read)
+
+/**
+ * The type, read from the overlay HTML the route returns.
+ *
+ * This is the better of the two answers and the one the engine reads first. The measured containers
+ * carry boxes and nothing else; the overlay states, for every line, its box, its size, its weight,
+ * its line spacing, its alignment, its colour, and the font slot it was set in — `font_h1`,
+ * `font_body` and so on, which are the slots the brand's own files were sent for. That last part is
+ * how we know the brand's typeface was used: not by a name the route invents, but by the slot it
+ * took the file from.
+ *
+ * The overlay has a coordinate space of its own (its root box), so everything is scaled to the
+ * picture's pixels on the way out. Lines of one paragraph arrive as separate boxes and are joined
+ * back into one, because a headline broken over two lines is one thing to set, not two.
+ */
+
+const TIERS: Record<string, 'h1' | 'h2' | 'body' | 'small'> = { font_h1: 'h1', font_h2: 'h2', font_body: 'body', font_small: 'small' };
+
+const css = (style: string, key: string): string | undefined => {
+  const m = style.match(new RegExp(`(?:^|;)\\s*${key}\\s*:\\s*([^;]+)`, 'i'));
+  return m ? m[1].trim() : undefined;
+};
+const px = (v: string | undefined): number | undefined => {
+  if (!v) return undefined;
+  const n = Number.parseFloat(v);
+  return Number.isFinite(n) ? n : undefined;
+};
+
+interface Line extends MeasuredText {
+  weight: number;
+}
+
+/** Every absolutely placed box in the overlay, in the overlay's own pixels. */
+function overlayLines(html: string): { lines: Line[]; width: number; height: number } {
+  const chunks = html.split(/<div\b/i).slice(1);
+  let width = 0;
+  let height = 0;
+  const lines: Line[] = [];
+  for (const chunk of chunks) {
+    const style = (chunk.match(/style\s*=\s*"([^"]*)"/i) || [])[1] || '';
+    const w = px(css(style, 'width'));
+    const h = px(css(style, 'height'));
+    const left = px(css(style, 'left'));
+    const top = px(css(style, 'top'));
+    // The root box has a size but no place: it is the space everything else is placed in.
+    if (left === undefined || top === undefined) {
+      if (w && h && !width) {
+        width = w;
+        height = h;
+      }
+      continue;
+    }
+    const size = px(css(style, 'font-size'));
+    if (!w || !h || !size) continue;
+    // The colour sits on the span inside the box, so it is taken from the rest of this chunk.
+    const color = (chunk.match(/color\s*:\s*(#[0-9a-f]{3,8}|rgba?\([^)]*\))/i) || [])[1];
+    const family = (css(style, 'font-family') || '').replace(/['"]/g, '').trim().toLowerCase();
+    const lh = px(css(style, 'line-height'));
+    const alignRaw = (css(style, 'text-align') || 'left').toLowerCase();
+    const weight = px(css(style, 'font-weight')) ?? 400;
+    const text = chunk
+      // The chunk begins inside this box's own opening tag, so that is dropped before its markup.
+      .replace(/^[^>]*>/, '')
+      .replace(/<[^>]*>/g, ' ')
+      .replace(/&amp;/gi, '&')
+      .replace(/&nbsp;/gi, ' ')
+      .replace(/\s+/g, ' ')
+      .trim();
+    lines.push({
+      text,
+      x: left,
+      y: top,
+      width: w,
+      height: h,
+      angle: 0,
+      align: alignRaw.startsWith('cent') ? 'center' : alignRaw.startsWith('right') || alignRaw.startsWith('end') ? 'right' : 'left',
+      fontSize: size,
+      lineHeight: lh && lh > 0 ? (lh > 4 ? lh / size : lh) : 1.2,
+      color,
+      bold: weight >= 600,
+      tier: TIERS[family],
+      fontName: family || undefined,
+      weight
+    });
+  }
+  return { lines, width, height };
+}
+
+/** Lines of one paragraph: same slot, same edge, same size, one line apart. */
+function sameBlock(a: Line, b: Line): boolean {
+  const size = Math.max(a.fontSize, b.fontSize);
+  return (
+    a.tier === b.tier &&
+    Math.abs(a.fontSize - b.fontSize) <= size * 0.12 &&
+    Math.abs(a.weight - b.weight) < 100 &&
+    a.align === b.align &&
+    Math.abs(a.x - b.x) <= Math.max(6, size * 0.25) &&
+    b.y >= a.y &&
+    b.y - (a.y + a.height) <= size * 1.1
+  );
+}
+
+function joinBlock(group: Line[]): MeasuredText {
+  const x = Math.min(...group.map((g) => g.x));
+  const y = Math.min(...group.map((g) => g.y));
+  const first = group[0];
+  return {
+    ...first,
+    text: group.map((g) => g.text).filter(Boolean).join(' '),
+    x,
+    y,
+    width: Math.max(...group.map((g) => g.x + g.width)) - x,
+    height: Math.max(...group.map((g) => g.y + g.height)) - y,
+    // The largest line leads the block, so a headline keeps the size it was drawn at.
+    fontSize: Math.max(...group.map((g) => g.fontSize)),
+    color: group.find((g) => g.color)?.color
+  };
+}
+
+export function readOverlayHtml(html: unknown, imgW: number, imgH: number): MeasuredText[] {
+  if (typeof html !== 'string' || !html.trim()) return [];
+  const { lines, width, height } = overlayLines(html);
+  if (!lines.length) return [];
+  // The overlay is drawn at a size of its own; everything comes out in the picture's pixels.
+  const sx = width > 0 ? imgW / width : 1;
+  const sy = height > 0 ? imgH / height : sx;
+  const byY = lines.slice().sort((a, b) => a.y - b.y || a.x - b.x);
+  const blocks: Line[][] = [];
+  for (const line of byY) {
+    const open = blocks.find((g) => sameBlock(g[g.length - 1], line));
+    if (open) open.push(line);
+    else blocks.push([line]);
+  }
+  return blocks
+    .map(joinBlock)
+    .map((m) => ({ ...m, x: m.x * sx, y: m.y * sy, width: m.width * sx, height: m.height * sy, fontSize: m.fontSize * sx }))
+    .filter((m) => m.width > 2 && m.height > 2 && !!m.text)
+    .sort((a, b) => b.fontSize - a.fontSize);
 }
