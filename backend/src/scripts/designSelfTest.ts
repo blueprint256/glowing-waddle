@@ -708,6 +708,34 @@ async function main() {
     );
   }
 
+  // Words that don't read on the artwork: the backdrop is shaded, the way a designer shades a
+  // photograph, rather than a panel being slabbed over the design the model drew.
+  {
+    const art = (): Scene => ({
+      version: 2,
+      aspect: A,
+      backdrop: { kind: 'art' },
+      layers: [T('headline', { x: 6, y: 62, w: 80, h: 16 }, { color: 'paper' }), logo({ x: 6, y: 86, w: 30, h: 8 })],
+      copy: { headline: 'Make something with AI' }
+    });
+    const once = repairScene(art(), [{ level: 'error', code: 'contrast', key: 'headline' }])!;
+    const twice = repairScene(once, [{ level: 'error', code: 'contrast', key: 'headline' }])!;
+    const high = art();
+    (high.layers[0] as any).box = { x: 6, y: 8, w: 80, h: 16 };
+    const top = repairScene(high, [{ level: 'error', code: 'contrast', key: 'headline' }])!;
+    const flat = art();
+    flat.backdrop = { kind: 'color', color: 'paper' };
+    const plain = repairScene(flat, [{ level: 'error', code: 'contrast', key: 'headline' }])!;
+    const tpl = sceneTemplate(once, 'scrim', 'portrait');
+    const head = (x: Scene) => x.layers.find((l) => l.type === 'text') as any;
+    check(
+      once.scrim?.side === 'bottom' && (!head(once).panel || head(once).panel === 'none') && head(once).color === 'paper' &&
+        twice.scrim!.amount > once.scrim!.amount && top.scrim?.side === 'top' && !plain.scrim &&
+        /sc-scrim/.test(tpl.html) && /linear-gradient\(to top/.test(tpl.css) && tpl.html.indexOf('sc-art') < tpl.html.indexOf('sc-scrim'),
+      `words that don’t read get the artwork shaded under them, not a panel over it (${once.scrim!.amount} → ${twice.scrim!.amount})`
+    );
+  }
+
   // Repairs: unreadable words get "auto", then a panel; partners that outweigh the logo get smaller.
   {
     const s: Scene = {

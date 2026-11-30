@@ -132,6 +132,11 @@ export interface Scene {
   /** Back to front. */
   layers: SceneLayer[];
   copy: DesignText;
+  /**
+   * A soft shade over the backdrop so words read on it: what a designer does to a photograph, not
+   * a box dropped on top. `size` is how far across the poster it reaches (%), `amount` how dark.
+   */
+  scrim?: { side: 'top' | 'bottom' | 'left' | 'right'; size: number; amount: number };
   /** A note for the person (a weekday that doesn't match its date…). */
   message?: string;
   /** How the poster improves on the concept (for the record and the review). */
@@ -387,7 +392,17 @@ export function sceneTemplate(scene: Scene, id: string, format: FormatId, photos
     `.sc-r > * { margin: 0; }`
   ];
   const bd = scene.backdrop;
-  if (bd.kind === 'art') parts.push('<div class="sc-art d-fill" data-bg></div>'), css.push('.sc-art { position: absolute; inset: 0; }');
+  if (bd.kind === 'art') {
+    parts.push('<div class="sc-art d-fill" data-bg></div>');
+    css.push('.sc-art { position: absolute; inset: 0; }');
+    if (scene.scrim) {
+      const sc = scene.scrim;
+      const to = { bottom: 'to top', top: 'to bottom', left: 'to right', right: 'to left' }[sc.side];
+      const solid = Math.round(Math.max(4, sc.size * 0.42));
+      parts.push('<div class="sc-scrim" aria-hidden="true"></div>');
+      css.push(`.sc-scrim { position: absolute; inset: 0; background: linear-gradient(${to}, rgba(0,0,0,${sc.amount}) 0, rgba(0,0,0,${sc.amount}) ${solid}%, rgba(0,0,0,0) ${Math.round(sc.size)}%); pointer-events: none; }`);
+    }
+  }
   else if (bd.kind === 'color') css.push(`#poster { background: ${colorVar(bd.color)}; }`);
   else css.push(`#poster { background: linear-gradient(${Math.round(bd.angle)}deg, ${colorVar(bd.from)}, ${colorVar(bd.to)}); }`);
 
@@ -708,6 +723,25 @@ export function repairScene(scene: Scene, issues: { level: string; code: string;
         const want = Math.max(28, Math.min(100, reach + 12));
         if (!under.scrim) under.scrim = { side, size: want, amount: 0.5 };
         else under.scrim = { side: under.scrim.side, size: Math.max(under.scrim.size, want), amount: Math.min(0.78, under.scrim.amount + 0.16) };
+        t.color = 'paper';
+        changed = true;
+        continue;
+      }
+      // The imagery a model draws lives in the backdrop, not in a photo layer, so there is nothing
+      // to shade underneath. The backdrop itself is shaded instead — the same move, over the whole
+      // picture — and a hard panel stays what it always was: the last resort, off the artwork.
+      if (next.backdrop.kind === 'art') {
+        const mid = t.box.y + t.box.h / 2;
+        const side = mid > 50 ? 'bottom' : 'top';
+        const reach = side === 'bottom' ? 100 - t.box.y : t.box.y + t.box.h;
+        const want = Math.max(30, Math.min(100, reach + 10));
+        if (!next.scrim) next.scrim = { side, size: want, amount: 0.5 };
+        else if (next.scrim.amount < 0.78) next.scrim = { side: next.scrim.side, size: Math.max(next.scrim.size, want), amount: Math.min(0.78, next.scrim.amount + 0.16) };
+        else {
+          t.color = 'paper';
+          changed = true;
+          continue;
+        }
         t.color = 'paper';
         changed = true;
         continue;
