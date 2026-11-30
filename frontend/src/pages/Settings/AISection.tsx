@@ -111,7 +111,7 @@ export default function AISection() {
 
   return (
     <Box sx={{ display: 'flex', flexDirection: 'column', gap: 3 }}>
-      <Section title="AI providers" hint="Keys are encrypted. Anthropic (Claude) reads poster concepts into layers and makes poster changes; OpenAI (or Qwen on fal.ai) draws the concepts and AI photos; fal.ai also cuts people out of photos.">
+      <Section title="AI providers" hint="Keys are encrypted. fal.ai is what posters need: Seedream designs them and Ideogram measures their type. Anthropic (Claude) writes the words, reviews the options and makes described changes. OpenAI draws AI photos.">
         {configured === null ? (
           <CircularProgress size={18} sx={{ color: 'var(--text-muted)' }} />
         ) : (
@@ -158,7 +158,7 @@ export default function AISection() {
         </Box>
       </Section>
 
-      <Section title="Image models" hint="Pictures: AI photos and changes to them. Posters: the concepts posters are designed from (and their painted backgrounds). GPT-Image-2.5 Flare is the fast default (changes use Sunburst); Qwen-Image runs on fal.ai (its key above).">
+      <Section title="Image models" hint="Pictures: AI photos and changes to them. GPT-Image-2.5 Flare is the fast default (changes use Sunburst); Seedream 5.5 runs on fal.ai (its key above). Posters do not use this setting — they are always designed by Seedream.">
         <Box sx={{ display: 'flex', gap: 1.5, flexWrap: 'wrap', alignItems: 'center' }}>
           <TextField
             select
@@ -459,10 +459,11 @@ function PosterEngineCard({ keysChanged }: { keysChanged: unknown }) {
           <Box component="dl" sx={{ m: 0, display: 'grid', gridTemplateColumns: 'max-content 1fr', columnGap: 2, rowGap: 0.5, fontSize: 13 }}>
             {(
               [
-                ['Concepts', status.models.concept],
-                ['Reading concepts into layers', status.models.scene_reader],
+                ['Designing the poster', status.models.design],
+                ['Measuring its type', status.models.type_measurement],
+                ['Writing the words', status.models.words],
                 ['Review', status.models.review],
-                ['Changes and new shapes', status.models.quick_edits]
+                ['Described changes', status.models.quick_edits]
               ] as [string, string][]
             ).map(([k, v]) => (
               <Box key={k} sx={{ display: 'contents' }}>

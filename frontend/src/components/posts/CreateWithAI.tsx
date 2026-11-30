@@ -21,7 +21,7 @@ import {
   DashboardCustomizeOutlined as PosterIcon,
   WarningAmberRounded as WarnIcon
 } from '@mui/icons-material';
-import { designAPI, POSTER_FORMATS, STAGE_TEXT, type BrandKit, type PosterJobStage } from '../../services/design';
+import { designAPI, STAGE_TEXT, type BrandKit, type PosterJobStage } from '../../services/design';
 import { posterRunning, usePosterJobsStore } from '../../store/posterJobsStore';
 import { isRunning, useAIJobsStore } from '../../store/aiJobsStore';
 import { paths } from '../../lib/paths';
@@ -58,10 +58,9 @@ const CORNERS: { value: LogoCorner; label: string }[] = [
 
 /** The steps a poster goes through, as shown while it's being made. */
 const STEPS: { label: string; stages: PosterJobStage[] }[] = [
-  { label: 'Reading your brief', stages: ['queued', 'reading'] },
-  { label: 'Creating a photo', stages: ['photo'] },
-  { label: 'Planning layouts', stages: ['directing', 'background'] },
-  { label: 'Setting the type', stages: ['rendering'] },
+  { label: 'Writing the words', stages: ['queued', 'reading'] },
+  { label: 'Designing the poster', stages: ['directing'] },
+  { label: 'Setting your type', stages: ['rendering'] },
   { label: 'Checking every detail', stages: ['checking'] },
   { label: 'Choosing the best', stages: ['reviewing', 'saving', 'done'] }
 ];
@@ -94,7 +93,6 @@ export default function CreateWithAI({ task, title, brief, brandLogo, usage, mod
   const posterBusy = posterRunning(posterJob);
   const [kit, setKit] = useState<BrandKit | null>(null);
   const [kitError, setKitError] = useState(false);
-  const [posterFormat, setPosterFormat] = useState<PosterFormat>('portrait');
   const [photos, setPhotos] = useState<string[] | null>(null);
   const [partners, setPartners] = useState<string[]>([]);
   const [otherLogos, setOtherLogos] = useState<string[] | null>(null);
@@ -156,13 +154,12 @@ export default function CreateWithAI({ task, title, brief, brandLogo, usage, mod
     }
     const id = taskId || (await ensureSaved());
     if (!id) return;
-    if (mode === 'poster') await startPoster(id, title, { brief, format: posterFormat, photoUrls: chosenPhotos, partnerIds: partners, campaignLogoIds: chosenOthers, count: 3, aiPhoto: aiPhoto && !chosenPhotos.length });
+    if (mode === 'poster') await startPoster(id, title, { brief, format: 'portrait', photoUrls: chosenPhotos, partnerIds: partners, campaignLogoIds: chosenOthers, count: 3, aiPhoto: aiPhoto && !chosenPhotos.length });
     else await createImage(id, title, { description: brief, format: photoFormat, logo: logoOn && brandLogo ? corner : null });
   };
 
   const seconds = (startedAt?: number) => (startedAt ? Math.max(0, Math.round((now - startedAt) / 1000)) : 0);
-  // The photo step only shows when this poster makes one.
-  const steps = posterJob?.stage === 'photo' || (aiPhoto && !chosenPhotos.length) ? STEPS : STEPS.filter((s) => !s.stages.includes('photo'));
+  const steps = STEPS;
   const stepIndex = posterJob ? Math.max(0, steps.findIndex((s) => s.stages.includes(posterJob.stage))) : 0;
 
   return (
@@ -304,22 +301,23 @@ export default function CreateWithAI({ task, title, brief, brandLogo, usage, mod
           <Box sx={{ mt: 1 }}>
             <FormControlLabel
               control={<Checkbox size="small" checked={aiPhoto} onChange={(e) => setAiPhoto(e.target.checked)} />}
-              label={<Typography sx={{ fontSize: 13.5 }}>No photo? Let AI create one for this poster</Typography>}
+              label={<Typography sx={{ fontSize: 13.5 }}>No photo? Let AI imagine the imagery</Typography>}
               sx={{ mr: 0 }}
             />
             <Typography sx={{ fontSize: 12, color: 'var(--text-muted)', pl: 3.75 }}>
-              A realistic photo made from your brief, with no words on it. It’s added to this post’s pictures so you can reuse it. It’s an illustration: for real events, your own photos are more trustworthy.
+              The poster is designed with photography drawn from your brief instead of a photo of your own. It’s an illustration of the idea: for a real event, your own photos are more trustworthy.
             </Typography>
           </Box>
         )}
         {mode === 'poster' && <Typography sx={{ fontSize: 12, color: 'var(--text-muted)', mt: 0.5 }}>Sharp, well-lit photos of real people make the strongest posters. Only use photos you have permission to share.</Typography>}
       </Box>
 
-      {/* Shape */}
+      {/* Shape. A poster has one shape (4:5), so there is nothing to choose there. */}
+      {mode === 'photo' && (
       <Box>
         <Label>Shape</Label>
-        <ToggleButtonGroup size="small" exclusive value={mode === 'poster' ? posterFormat : photoFormat} onChange={(_, v) => v && (mode === 'poster' ? setPosterFormat(v) : setPhotoFormat(v))} aria-label="Shape" sx={{ flexWrap: 'wrap' }}>
-          {(mode === 'poster' ? POSTER_FORMATS : PHOTO_FORMATS).map((f) => (
+        <ToggleButtonGroup size="small" exclusive value={photoFormat} onChange={(_, v) => v && setPhotoFormat(v)} aria-label="Shape" sx={{ flexWrap: 'wrap' }}>
+          {PHOTO_FORMATS.map((f) => (
             <ToggleButton key={f.value} value={f.value} aria-label={`${f.label}, ${f.hint}`} sx={{ textTransform: 'none', gap: 0.75, px: 1.25 }}>
               <Box aria-hidden sx={{ width: 13, aspectRatio: f.ratio, border: '1.5px solid currentColor', borderRadius: '2px' }} />
               <Box sx={{ textAlign: 'left', lineHeight: 1.2 }}>
@@ -330,6 +328,7 @@ export default function CreateWithAI({ task, title, brief, brandLogo, usage, mod
           ))}
         </ToggleButtonGroup>
       </Box>
+      )}
 
       {/* Poster: other logos and partners */}
       {mode === 'poster' && kitOthers.length > 0 && (

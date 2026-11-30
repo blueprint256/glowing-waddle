@@ -1574,7 +1574,7 @@ const aiAdminTools: Tool[] = [
     inputSchema: obj(
       {
         task_id: id('Post (task) ID.'),
-        format: { type: 'string', enum: ['portrait', 'square', 'story', 'landscape', 'a4'], description: 'Shape: portrait (4:5, default), square (1:1), story (9:16), landscape (3:2) or a4 (print). Always pass the shape the user asked for.' },
+        format: { type: 'string', enum: ['portrait'], description: 'Shape: portrait (4:5). Posters are designed and measured at this one social shape.' },
         partners: { type: 'array', items: { type: 'string', minLength: 1, maxLength: 80 }, maxItems: 8, description: "Partners or sponsors whose logos go on the poster, by name or id (from get_company_info partners). Leave out for none." },
         options: { type: 'integer', minimum: 1, maximum: 4, description: 'How many options (default 3; each costs a few US cents of AI).' },
         ai_photo: { type: 'boolean', description: "When the post has no photo to include: make a realistic photo with the image AI first (no words; added to the post's pictures) and design the poster around it. Default false." }
@@ -1598,7 +1598,7 @@ const aiAdminTools: Tool[] = [
         partnerIds = Array.from(new Set(partnerIds));
       }
       const body: Record<string, unknown> = { partnerIds, count: args.options || 3 };
-      if (args.ai_photo) body.aiPhoto = true;
+      if (args.ai_photo) body.aiPhoto = true; // the image model draws the poster's photography itself
       if (args.format) body.format = args.format;
       const started = await ctx.api.request('POST', `/api/design/tasks/${args.task_id}/posters`, { body });
       const job = await waitForPoster(ctx, started.job, 110000);
@@ -1642,35 +1642,10 @@ const aiAdminTools: Tool[] = [
     }
   },
   {
-    name: 'poster_files',
-    title: 'Get a poster in other sizes or for print',
-    description:
-      "For a designed poster on a post (its current picture, or a poster draft by draft_id): all_sizes makes the same poster in every other social shape its design has; print_a4 / print_a3 make a print-ready PDF. Free (no AI allowance). Returns file links.",
-    inputSchema: obj(
-      {
-        task_id: id('Post (task) ID.'),
-        action: { type: 'string', enum: ['all_sizes', 'print_a4', 'print_a3'], description: 'What to make.' },
-        draft_id: { type: 'string', maxLength: 40, description: 'A poster draft (from get_task ai_draft_images). Default: the post’s current picture.' }
-      },
-      ['task_id', 'action']
-    ),
-    annotations: CREATE,
-    isAvailable: canUseAI,
-    handler: async (args, ctx) => {
-      const ref = encodeURIComponent(args.draft_id || 'current');
-      if (args.action === 'all_sizes') {
-        const res = await ctx.api.request('POST', `/api/design/tasks/${args.task_id}/posters/${ref}/sizes`, { timeoutMs: 240000 });
-        return { sizes: res.sizes, skipped: res.skipped?.length ? res.skipped : undefined };
-      }
-      const res = await ctx.api.request('POST', `/api/design/tasks/${args.task_id}/posters/${ref}/print`, { body: { size: args.action === 'print_a3' ? 'a3' : 'a4' }, timeoutMs: 180000 });
-      return { pdf_url: res.url };
-    }
-  },
-  {
     name: 'change_task_picture',
     title: "Change a post's picture (app AI)",
     description:
-      "Change one of a post's pictures following a sentence; everything else is kept. A designed poster is changed by the poster engine (e.g. \"make the headline bigger\", \"change the date to Saturday 14 June\", \"zoom the photo in on the speaker\", \"fade the photo into the blue\", \"use the square shape\"; free, and its brand rules still apply: a change that breaks one is explained instead). A photo is edited by the image AI (e.g. \"replace the mountain with a waterfall\"; uses one of the account's monthly AI pictures, so confirm with the user first). By default it changes the current picture; pass from_url to change a draft or an earlier picture. The result is a new draft: use it with adopt_task_poster.",
+      "Change one of a post's pictures following a sentence; everything else is kept. A designed poster is changed by the poster engine (e.g. \"make the headline bigger\", \"change the date to Saturday 14 June\", \"swap the colours\", \"design it again, warmer\"; free, and its brand rules still apply: a change that breaks one is explained instead). A change to the design itself draws the poster again, keeping its words. A photo is edited by the image AI (e.g. \"replace the mountain with a waterfall\"; uses one of the account's monthly AI pictures, so confirm with the user first). By default it changes the current picture; pass from_url to change a draft or an earlier picture. The result is a new draft: use it with adopt_task_poster.",
     inputSchema: obj(
       {
         task_id: id('Post (task) ID.'),
@@ -1747,7 +1722,7 @@ How to work:
 - Updates only change the fields you pass.
 - archive_campaign, delete_task, delete_comment and deactivate_user remove things: confirm with the user first.
 - Every result includes a "url" the user can open in the app.
-- Pictures can't be uploaded through this connector; tell the user to add them on the post in the app (Upload, From the Library, or Create with AI). With the app's AI on: generate_task_poster designs posters (real words, logo files and partners, checked; the default for anything with a message, event or date), create_task_photo makes a photo with no words, change_task_picture changes either, poster_files gives a poster in other sizes or as a print PDF. They give drafts the user chooses (adopt_task_poster). For a poster, make sure the post's brief has the facts (what, when, where) first.
+- Pictures can't be uploaded through this connector; tell the user to add them on the post in the app (Upload, From the Library, or Create with AI). With the app's AI on: generate_task_poster designs posters (real words, logo files and partners, checked; the default for anything with a message, event or date), create_task_photo makes a photo with no words, change_task_picture changes either. They give drafts the user chooses (adopt_task_poster). For a poster, make sure the post's brief has the facts (what, when, where) first.
 - The Inbox (list_inbox) holds reminders that need the user (posts due by hand, failed posts, accounts to reconnect) and messages from the Blueprint team; inbox_action runs an item's action after the user agrees.
 - Publishing: list_publishing_channels shows connected accounts; schedule_post publishes a post now or later (always confirm accounts, caption and time with the user first); accounts that aren't connected can get "post by hand" reminders.
 - The Library holds the user's past and present work (pictures, captions, logos, files) with full version history. To find something, call library_overview first to see which years, months and events exist, then search_library with a date range and/or words. Never guess item ids.`;

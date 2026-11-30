@@ -7,7 +7,7 @@ import mongoose, { Document, Schema } from 'mongoose';
  */
 
 export type DesignJobStatus = 'queued' | 'running' | 'done' | 'failed';
-export type DesignJobStage = 'queued' | 'reading' | 'photo' | 'directing' | 'background' | 'rendering' | 'checking' | 'reviewing' | 'saving' | 'done';
+export type DesignJobStage = 'queued' | 'reading' | 'directing' | 'rendering' | 'checking' | 'reviewing' | 'saving' | 'done';
 
 export interface IDesignJob extends Document {
   taskId: mongoose.Types.ObjectId;

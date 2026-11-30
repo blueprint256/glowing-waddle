@@ -1,8 +1,10 @@
 /**
- * Poster engine self-test (scenes, design/scene.ts): draws sample scenes covering every layer and
- * photo treatment in every poster shape, runs the checks, and tests the pure steps (cleaning what
- * the reader writes, repairs, edits, photo fitting, the plain poster from code). Posters are written
- * to DESIGN_OUT (default /tmp/design-out) so a person can look at them. No AI calls.
+ * Poster engine self-test. Draws sample scenes covering every layer the engine can draw, runs the
+ * checks on them, and tests every pure step of the live path with no AI calls and nothing spent:
+ * the design ask that goes to Seedream, the sizes it will accept, measured type becoming a scene,
+ * measured colours snapping to the brand, the brand-type match, the copywriter's ask, repairs,
+ * edits, the fonts, and the plain poster built in code when there is no key. Posters are written to
+ * DESIGN_OUT (default /tmp/design-out) so a person can look at them.
  *
  *   DESIGN_PHOTOS=/path/to/photos npm run design:selftest
  *
@@ -22,24 +24,17 @@ import { callClaudeTool } from '../design/claude';
 import { copyWithoutAI, factsInBrief, voiceText } from '../design/brief';
 import { FONT_DIR, fontFormatOf, fontStack, customFontFaceCss } from '../design/fonts';
 import { buildPage } from '../design/page';
-import { keyMasks, placePhoto } from '../design/photoFit';
-import { organicMask, refinePlace } from '../design/sceneFit';
+import { COPY_TOOL, copyPrompt, brandFontShare, measuredScene, posterPrompt, snapColor, variationFor } from '../design/poster';
+import { FAL_MODELS, FAL_PRICES, seedreamSize, type MeasuredText } from '../services/falService';
 import { IMAGE_USAGE_MODEL_PATTERN, resolveImageModel } from '../lib/imageModels';
 import {
-  POSTER_ASPECT,
-  artDirectorPrompt,
-  designSeed,
-  directionFromSeed,
+  brandColors,
   cleanCopy,
-  cleanScene,
   coverFrame,
-  fadeSides,
   fallbackScene,
   keepGutters,
-  keepPeopleInFrame,
   placeFromCrop,
   repairScene,
-  reshapeScene,
   separateText,
   sceneDoc,
   sceneTemplate,
@@ -81,7 +76,7 @@ async function main() {
     buffers.push(stand);
     photos.push(await testPhoto(files, 'standin.jpg', stand));
   }
-  // A cut-out of the first photo's subject (an ellipse around its focal point stands in for SAM 3).
+  // A cut-out of the first photo's subject (an ellipse around its focal point stands in for BiRefNet).
   {
     const img = sharp(buffers[0]).rotate();
     const { data, info } = await img.ensureAlpha().raw().toBuffer({ resolveWithObject: true });
@@ -183,14 +178,12 @@ async function main() {
     }
   ];
   const only = process.env.DESIGN_ONLY?.split(',');
-  const formats = (process.env.DESIGN_FORMATS?.split(',') as FormatId[] | undefined) || (['portrait', 'square', 'story', 'landscape', 'a4'] as FormatId[]);
+  // Posters are one shape now, so the sweep runs at that shape; the others are still drawable and
+  // can be asked for with DESIGN_FORMATS when something needs checking by hand.
+  const formats = (process.env.DESIGN_FORMATS?.split(',') as FormatId[] | undefined) || (['portrait'] as FormatId[]);
   for (const s of samples.filter((x) => !only || only.includes(x.id))) {
     for (const format of formats) {
-      // A shape far from the scene's (a portrait scene as a landscape) is reshaped first, as the
-      // app does (here without the quick model: positions keep their percentages).
-      const target = POSTER_ASPECT[format];
-      const far = Math.max(target, s.scene.aspect) / Math.min(target, s.scene.aspect) >= 1.2;
-      const scene = far ? reshapeScene(s.scene, target, photos) : s.scene;
+      const scene = s.scene;
       const doc = sceneDoc({ id: `scene-test-${s.id}`, format, scene, art: { url: 'test://art.jpg', width: 1024, height: 1536 }, photos, sponsors: sponsors.slice(0, s.partners), primaryLogo: kit.logos.find((l) => l.role === 'primary')!.id, campaignLogos: [] });
       const t = sceneTemplate(scene, doc.designId, format, doc.photos);
       const problems = validateTemplate(t);
@@ -325,32 +318,6 @@ async function main() {
     }
   }
 
-  // What the reader writes is cleaned: text without words dropped, a missing logo and partner strip
-  // added, a photo that doesn't exist dropped, words and logos always in front of photos and shapes.
-  {
-    const raw = {
-      backdrop: { kind: 'gradient', color: 'primary', to: 'nonsense' },
-      layers: [
-        { type: 'text', role: 'headline', x: 5, y: 10, w: 90, h: 20 },
-        { type: 'photo', photo: 1, x: 0, y: 30, w: 100, h: 70, shape: 'arch', breakout: 'top', subject: 'the woman' },
-        { type: 'photo', photo: 2, x: 0, y: 0, w: 10, h: 10 },
-        { type: 'text', role: 'subhead', x: 5, y: 32, w: 90, h: 8 },
-        { type: 'shape', x: -10, y: 80, w: 130, h: 30, color: 'accent' },
-        { type: 'nonsense', x: 1, y: 1, w: 1, h: 1 }
-      ],
-      copy: { headline: 'Clean water', cta: 'Join' }
-    };
-    const s = cleanScene(raw, { partners: 2, photos: 1, aspect: A });
-    const types = s.layers.map((l) => (l.type === 'text' ? l.role : l.type));
-    const firstFront = s.layers.findIndex((l) => l.type !== 'photo' && l.type !== 'shape');
-    const backAfter = s.layers.slice(firstFront).some((l) => l.type === 'photo' || l.type === 'shape');
-    const photo = s.layers.find((l): l is PhotoLayer => l.type === 'photo');
-    check(
-      !types.includes('subhead') && types.includes('logo') && types.includes('partners') && s.layers.filter((l) => l.type === 'photo').length === 1 && !backAfter && photo?.breakout === 'top' && photo.subject === 'the woman' && s.backdrop.kind === 'gradient' && (s.backdrop as any).to === 'secondary',
-      `reader’s scene is cleaned (${types.join(', ')})`
-    );
-  }
-
   // Photo placement: a crop fills its frame and always covers it; zooming out to the least zoom.
   {
     const p = { width: 1600, height: 1200, focal: { x: 0.5, y: 0.4 } };
@@ -365,39 +332,144 @@ async function main() {
     check(!!fp?.place && covers(fp.place, frame) && fp.place.w < a.w * 3, 'a photo too enlarged is shown less zoomed');
   }
 
-  // Nobody is cut by a hard edge (moved, shown wider, or faded), and words keep off a hard edge.
+  // Words keep off a photo's hard edge (the plain poster still draws real photographs).
   {
-    const photo = { width: 1600, height: 1600 };
-    const live = (): PhotoLayer => ({ type: 'photo', id: 'p1', photo: 0, frame: { x: 0, y: 0, w: 62, h: 76 }, shape: 'rect', fade: { side: 'bottom', size: 30 }, place: { x: -11.4, y: 0, w: 114, h: 76 } });
-    const a = live();
-    keepPeopleInFrame(a, { x: 0.15, y: 0.09, w: 0.6, h: 0.91 }, A, photo);
-    const pr = a.place!.x + 0.75 * a.place!.w;
-    const b = live();
-    keepPeopleInFrame(b, { x: 0.02, y: 0.05, w: 0.96, h: 0.9 }, A, photo);
-    // A square photo in a full-height column: the frame ends with the photo instead of zooming in.
-    const tall: PhotoLayer = { type: 'photo', id: 'p1', photo: 0, frame: { x: 0, y: 0, w: 68, h: 100 }, shape: 'rect', fade: { side: 'right', size: 22 }, place: { x: -30, y: 0, w: 150, h: 100 } };
-    const did = keepPeopleInFrame(tall, { x: 0.15, y: 0.09, w: 0.6, h: 0.91 }, A, photo);
-    const scene: Scene = { version: 2, aspect: A, backdrop: { kind: 'color', color: 'primary' }, layers: [live(), T('headline', { x: 61, y: 18, w: 34, h: 23 })], copy: { headline: 'x' } };
+    const scene: Scene = {
+      version: 2,
+      aspect: A,
+      backdrop: { kind: 'color', color: 'primary' },
+      layers: [P({ x: 0, y: 0, w: 62, h: 76 }, { place: { x: -11.4, y: 0, w: 114, h: 76 } }), T('headline', { x: 61, y: 18, w: 34, h: 23 })],
+      copy: { headline: 'x' }
+    };
     keepGutters(scene);
     const head = scene.layers[1] as any;
+    check(head.box.x >= 65, `words are moved clear of a photo's edge (x ${head.box.x})`);
+  }
+
+  // The design ask: the real words go to the image model, the foot is reserved, no logo is drawn,
+  // and no two options start from the same direction.
+  {
+    const copy: DesignText = { eyebrow: 'Free clinic', headline: 'Healthy *mothers*', subhead: 'Antenatal care for every mother', details: [{ kind: 'date', text: 'Sat 14 Dec' }], cta: 'Come along' };
+    const prompt = posterPrompt({
+      copy,
+      brandName: 'Rotaract Kampala',
+      colors: brandColors(kit),
+      photos: 1,
+      partners: 3
+    });
+    const variations = new Set(Array.from({ length: 10 }, (_, i) => variationFor(i, () => 0.5))).size;
+    const noPhoto = posterPrompt({ copy, brandName: 'X', colors: brandColors(kit), photos: 0, partners: 0 });
+    const invented = posterPrompt({ copy, brandName: 'X', colors: brandColors(kit), photos: 0, partners: 0, inventPhoto: true });
     check(
-      pr <= a.frame.x + a.frame.w + 0.5 && covers(a.place!, a.frame) && fadeSides(b.fade).includes('right') && b.frame.h === 76 && tall.frame.h < 100 && tall.frame.h > 60 && covers(tall.place!, tall.frame) && fadeSides(tall.fade).includes('top') && head.box.x >= 65,
-      `people kept in the frame (${did.join('; ')}), a group too wide fades, words off the edge (x ${head.box.x})`
+      // The headline reaches the model without its *stars*, which are ours to colour, not its to draw.
+      prompt.includes('"Healthy mothers"') && !prompt.includes('*mothers*') &&
+        prompt.includes('Sat 14 Dec') && prompt.includes('Draw no logo') && prompt.includes('calm and uncluttered') &&
+        prompt.includes(kit.colors.primary.hex) && prompt.includes('3 partner logos') &&
+        noPhoto.includes('no people, no faces') && invented.includes('invent the photography') &&
+        variations >= 8,
+      `the design ask carries the real words, reserves the foot and forbids a drawn logo (${variations}/10 directions differ)`
     );
   }
 
-  // Every poster starts from a fresh draw of the design vocabulary, not a fixed list of layouts.
+  // Seedream's sizes: a 4:5 poster inside the pixel window it will draw, in whole steps of 16.
   {
-    const seeds = Array.from({ length: 60 }, () => designSeed());
-    const key = (s: Record<string, string>) => Object.values(s).join('|');
-    const unique = new Set(seeds.map(key)).size;
-    const compositions = new Set(seeds.map((s) => s.composition)).size;
-    const noPhoto = designSeed(Math.random, false);
-    const text = directionFromSeed(seeds[0], true);
-    const prompt = artDirectorPrompt({ brief: 'A health camp for mothers.', brand: 'Brand: Test', format: 'portrait', photos: [{ width: 1600, height: 1600 }], count: 2, seeds: seeds.slice(0, 2) });
+    const a = seedreamSize(1024, 1280);
+    const tiny = seedreamSize(320, 400);
+    const huge = seedreamSize(6000, 7500);
+    const ok = (z: { width: number; height: number }) =>
+      z.width * z.height >= 921600 && z.width * z.height <= 4624220 && z.width % 16 === 0 && z.height % 16 === 0 && Math.abs(z.width / z.height - 0.8) < 0.02;
+    check(ok(a) && ok(tiny) && ok(huge), `4:5 fits Seedream's window (${a.width}×${a.height}, from ${tiny.width}×${tiny.height} and ${huge.width}×${huge.height})`);
+  }
+
+  // Measured type becomes a scene: the largest line is the headline, what sits above it is the
+  // eyebrow, facts below are the details, a short line low down is the button; the band stays ours.
+  {
+    const W = 1024;
+    const H = 1280;
+    const m = (text: string, x: number, y: number, w: number, h: number, size: number, extra: Partial<MeasuredText> = {}): MeasuredText => ({
+      text,
+      x,
+      y,
+      width: w,
+      height: h,
+      angle: 0,
+      align: 'left',
+      fontSize: size,
+      lineHeight: 1.1,
+      ...extra
+    });
+    const texts: MeasuredText[] = [
+      m('FREE CLINIC', 80, 300, 300, 30, 28, { color: '#f7a81b' }),
+      m('HEALTHY MOTHERS', 80, 340, 850, 180, 96, { color: '#ffffff', bold: true, fontName: 'Open Sans', role: 'heading' }),
+      m('Antenatal care for every mother', 80, 540, 700, 40, 34, { color: '#ffffff', fontName: 'Open Sans' }),
+      m('Sat 14 Dec', 80, 640, 320, 36, 30, { color: '#ffffff' }),
+      m('9am, Nsambya', 80, 690, 320, 36, 30, { color: '#ffffff' }),
+      m('Come along', 700, 900, 240, 50, 30, { color: '#17458f', align: 'center' }),
+      // Anything the model put in the reserved band is dropped: that strip belongs to the real logos.
+      m('ignore me', 80, 1150, 300, 30, 20)
+    ];
+    const copy: DesignText = {
+      eyebrow: 'Free clinic',
+      headline: 'Healthy *mothers*',
+      subhead: 'Antenatal care for every mother',
+      details: [
+        { kind: 'date', text: 'Sat 14 Dec' },
+        { kind: 'place', text: '9am, Nsambya' }
+      ],
+      cta: 'Come along'
+    };
+    const scene = measuredScene({ texts, imageWidth: W, imageHeight: H, copy, kit, partners: 3 });
+    const roles = (scene?.layers || []).filter((l) => l.type === 'text').map((l: any) => l.role);
+    const head = (scene?.layers || []).find((l: any) => l.role === 'headline') as any;
+    const details = (scene?.layers || []).find((l: any) => l.role === 'details') as any;
+    const cta = (scene?.layers || []).find((l: any) => l.role === 'cta') as any;
+    const band = (scene?.layers || []).find((l) => l.type === 'logo') as any;
+    const strip = (scene?.layers || []).find((l) => l.type === 'partners') as any;
+    const headSize = head ? head.size : 0;
+    // A measured box is given headroom for the brand's own widths, so what must hold is the centre:
+    // the renderer centres words in their box, so an equal pad above and below leaves them where
+    // the image model set them.
+    const headCentre = head ? ((head.box.y + head.box.h / 2) / 100) * H : 0;
     check(
-      unique >= 55 && compositions >= 6 && !noPhoto.photoShape && text.includes('Mood:') && text.length > 80 && prompt.includes('1600×1600') && prompt.includes(seeds[1].mood) && prompt.includes('2 art directions'),
-      `the look starts from a random draw (${unique}/60 different, ${compositions} compositions), and the art director is briefed with it`
+      roles.join(',') === 'headline,eyebrow,subhead,cta,details' &&
+        // The headline keeps the size and place it was measured at (96 px of a 1024 px short side).
+        Math.abs(headSize - 9.375) < 0.6 && Math.abs(headCentre - 430) < 3 && head.emphasis &&
+        details.lines === 2 && details.box.h > 7 &&
+        // A button is a shape with words in it: the measurement gives the words, the shape is ours.
+        cta.panel && cta.radius === 50 &&
+        band && band.box.y >= 85 && strip && strip.box.x > band.box.x + band.box.w &&
+        !roles.includes('contact'),
+      `measured type becomes a scene (${roles.join(', ')}; headline ${headSize.toFixed(1)} centred at ${headCentre.toFixed(0)}px)`
+    );
+    const empty = measuredScene({ texts: [texts[6]], imageWidth: W, imageHeight: H, copy, kit, partners: 0 });
+    check(empty === null, 'a poster with no measurable type is dropped, not given a guessed layout');
+  }
+
+  // Brand colours and brand type: a measured colour snaps to the brand role it was reaching for,
+  // and the share of lines that kept a brand face is what says whether the font chain worked.
+  {
+    const near = snapColor('#17458e', kit);
+    const exactAccent = snapColor('#f7a81b', kit);
+    const far = snapColor('#12ff00', kit);
+    const none = snapColor(undefined, kit);
+    const share = brandFontShare(
+      [{ fontName: 'Open Sans' } as MeasuredText, { fontName: 'OpenSans-Bold' } as MeasuredText, { fontName: 'Helvetica Neue' } as MeasuredText],
+      ['Open Sans']
+    );
+    check(
+      near === 'primary' && exactAccent === 'accent' && far === 'auto' && none === 'auto' && Math.abs(share - 2 / 3) < 0.01,
+      `measured colours snap to the brand (${near}, ${exactAccent}, ${far}); brand type match ${Math.round(share * 100)}%`
+    );
+  }
+
+  // The words the copywriter is asked for, and the fallback when there is no key.
+  {
+    const ask = copyPrompt({ brief: 'Free antenatal clinic on Sat 14 Dec at Nsambya.', caption: '', brandName: 'Rotaract Kampala', details: 2, today: new Date('2026-11-30') });
+    const props = Object.keys(COPY_TOOL.schema.properties);
+    check(
+      ask.includes('Sat 14 Dec') && ask.includes('2026-11-30') && ask.includes('at most 2 detail lines') &&
+        props.join(',') === 'eyebrow,headline,subhead,details,cta,hashtag' && COPY_TOOL.schema.required.join() === 'headline',
+      'the copywriter is asked for the poster\u2019s words, with the brief\u2019s facts and today\u2019s date'
     );
   }
 
@@ -468,7 +540,13 @@ async function main() {
 
   // Repairs: unreadable words get "auto", then a panel; partners that outweigh the logo get smaller.
   {
-    const s = cleanScene({ layers: [{ type: 'text', role: 'headline', x: 5, y: 10, w: 90, h: 20, color: 'primary' }, { type: 'logo', x: 5, y: 2, w: 20, h: 5 }, { type: 'partners', x: 5, y: 88, w: 90, h: 10 }], copy: { headline: 'x' } }, { partners: 3, photos: 0, aspect: A });
+    const s: Scene = {
+      version: 2,
+      aspect: A,
+      backdrop: { kind: 'color', color: 'paper' },
+      layers: [T('headline', { x: 5, y: 10, w: 90, h: 20 }, { color: 'primary' }), logo({ x: 5, y: 2, w: 20, h: 5 }), partners({ x: 5, y: 88, w: 90, h: 10 })],
+      copy: { headline: 'x' }
+    };
     const r1 = repairScene(s, [{ level: 'error', code: 'contrast', key: 'headline' }])!;
     const r2 = repairScene(r1, [{ level: 'error', code: 'contrast', key: 'headline' }])!;
     const r3 = repairScene(s, [{ level: 'error', code: 'sponsor-dominant' }])!;
@@ -476,75 +554,50 @@ async function main() {
     check(head(r1).color === 'auto' && head(r2).panel === 'ink' && (r3.layers.find((l) => l.type === 'partners') as any).box.h < 10 && repairScene(s, []) === null, 'repairs: colour, then a panel; smaller partners');
   }
 
-  // Edits on a scene: words (also into a new layer), photo zoom/move/fade/shape keep the frame
-  // covered, the headline can't be removed, a new shape is kept.
+  // Edits on a scene: words (also into a new layer), the headline can't be removed, a plain
+  // backdrop replaces the design, and a change to the design itself asks for a redraw.
   {
     const scene = samples[0].scene;
     const doc = sceneDoc({ id: 'scene-edit', format: 'portrait', scene, photos, sponsors: sponsors.slice(0, 3), primaryLogo: kit.logos[0].id, campaignLogos: [] });
     const t = applyTextEdits(doc, { headline: 'New words', subhead: null, cta: 'Sign up' });
     const e = applyEdits(doc, [
-      { op: 'photo_zoom', scale: 1.4 },
-      { op: 'photo_move', dx: 10, dy: -5 },
-      { op: 'photo_fade', side: 'left', size: 30 },
-      { op: 'photo_shape', shape: 'circle' },
       { op: 'remove_layer', id: 'headline' },
       { op: 'set_text', field: 'subhead', value: 'A brand new line' },
-      { op: 'change_format', format: 'square' },
+      { op: 'headline_size', scale: 1.12 },
+      { op: 'remove_sponsor', name: sponsors[0].name },
       { op: 'set_backdrop', kind: 'gradient', color: 'primary', to: 'accent', angle: 90 }
     ]);
-    const l = e.doc.scene.layers.find((x): x is PhotoLayer => x.type === 'photo')!;
+    const again = applyEdits(doc, [{ op: 'redesign', note: 'warmer, and closer in' }]);
     check(
       t.text.headline === 'New words' && t.scene.copy.headline === 'New words' && !t.text.subhead && t.text.cta === 'Sign up' &&
-        !!l.place && covers(l.place, l.frame) && l.fade?.side === 'left' && l.shape === 'circle' &&
         e.doc.scene.layers.some((x) => x.type === 'text' && x.role === 'headline') && e.doc.scene.layers.some((x) => x.type === 'text' && x.role === 'subhead') &&
-        e.doc.format === 'square' && e.doc.scene.backdrop.kind === 'gradient',
-      `edits: ${e.changed.join(', ')}`
+        e.doc.sponsors.length === 2 && e.doc.scene.backdrop.kind === 'gradient' &&
+        again.redesign === 'warmer, and closer in',
+      `edits: ${e.changed.join(', ')}; a design change asks for a redraw`
     );
   }
 
-  // The real photo is found where a concept drew it (inside a frame), with the concept redrawn softly.
-  {
-    const W = 512;
-    const H = 768;
-    const real = buffers[0];
-    const meta = await sharp(real).rotate().metadata();
-    const rw = meta.autoOrient?.width || meta.width!;
-    const rh = meta.autoOrient?.height || meta.height!;
-    const frame = { x: 10, y: 35, w: 80, h: 45 };
-    const truth = placeFromCrop(frame, W / H, { width: rw, height: rh }, { x: 0.15, y: 0.1, w: 0.7 });
-    const pw = Math.round((truth.w / 100) * W);
-    const ph = Math.round((truth.h / 100) * H);
-    const big = await sharp(real).rotate().resize(pw, ph, { fit: 'fill' }).toBuffer();
-    const fx = Math.round((frame.x / 100) * W);
-    const fy = Math.round((frame.y / 100) * H);
-    const fw = Math.round((frame.w / 100) * W);
-    const fh = Math.round((frame.h / 100) * H);
-    const inFrame = await sharp(big).extract({ left: Math.round(fx - (truth.x / 100) * W), top: Math.round(fy - (truth.y / 100) * H), width: fw, height: fh }).toBuffer();
-    const concept = await sharp({ create: { width: W, height: H, channels: 3, background: '#17458f' } }).composite([{ input: inFrame, left: fx, top: fy }]).blur(1.2).modulate({ saturation: 1.2 }).png().toBuffer();
-    const layer: PhotoLayer = { type: 'photo', id: 'p1', photo: 0, frame, shape: 'rect', crop: { x: 0.3, y: 0.3, w: 0.5 } };
-    const r = await refinePlace({ concept, canvasAspect: W / H, layer, photo: real, photoWidth: rw, photoHeight: rh });
-    const close = (a: number, b: number, t: number) => Math.abs(a - b) <= t;
-    check(r.matched && close(r.place.x, truth.x, 3) && close(r.place.y, truth.y, 3) && close(r.place.w, truth.w, 6), `real photo found where the concept drew it (score ${r.score.toFixed(2)}, x ${r.place.x.toFixed(1)}/${truth.x.toFixed(1)})`);
-    // An organic shape traced from the concept against its plain ground.
-    const blob = await sharp(Buffer.from(`<svg xmlns="http://www.w3.org/2000/svg" width="${W}" height="${H}"><rect width="100%" height="100%" fill="#17458f"/><path d="M120 300 C 200 220, 380 260, 420 340 S 380 560, 260 580 S 60 460, 120 300 Z" fill="#d9a066"/></svg>`)).png().toBuffer();
-    const mask = await organicMask({ concept: blob, backdrop: '#17458f', frame: { x: 5, y: 25, w: 90, h: 55 } });
-    check(!!mask && mask.startsWith('data:image/png;base64,'), 'an organic frame is traced from the concept');
-  }
-
-  // Older keying helpers still behave (used for diagnostics): a soft key edge is un-mixed.
-  {
-    const keyed = await sharp({ create: { width: 200, height: 200, channels: 3, background: '#0f2a5c' } }).composite([{ input: Buffer.from('<svg xmlns="http://www.w3.org/2000/svg" width="200" height="100"><rect width="200" height="100" fill="#3cd750"/></svg>'), left: 0, top: 100 }]).png().toBuffer();
-    const k = await keyMasks(keyed, 1);
-    check(k.areas[0] > 0.45 && k.areas[0] < 0.55 && typeof placePhoto === 'function', 'key colour areas are found');
-  }
-
-  // Qwen through fal: chosen like any image model, counted in the pictures allowance (not cut-outs).
+  // Seedream through fal: chosen like any image model and counted in the pictures allowance.
   {
     const ok =
-      resolveImageModel('create', 'qwen-image') === 'qwen-image' && resolveImageModel('edit', 'qwen-image') === 'qwen-image' && resolveImageModel('edit', 'gpt-image-2.5-flare') === 'gpt-image-2.5-sunburst' &&
-      IMAGE_USAGE_MODEL_PATTERN.test('fal/fal-ai/qwen-image') && IMAGE_USAGE_MODEL_PATTERN.test('fal/fal-ai/qwen-image-edit-plus') && IMAGE_USAGE_MODEL_PATTERN.test('openai/gpt-image-2.5-flare') &&
-      !IMAGE_USAGE_MODEL_PATTERN.test('fal/fal-ai/qwen-image-layered') && !IMAGE_USAGE_MODEL_PATTERN.test('fal/fal-ai/sam-3/image');
-    check(ok, 'Qwen image models resolve and count as pictures; cut-outs and layers don’t');
+      resolveImageModel('create', 'seedream-5.5') === 'seedream-5.5' &&
+      resolveImageModel('edit', 'seedream-5.5') === 'seedream-5.5' &&
+      resolveImageModel('edit', 'gpt-image-2.5-flare') === 'gpt-image-2.5-sunburst' &&
+      IMAGE_USAGE_MODEL_PATTERN.test('fal/bytedance/seedream/v5.5/text-to-image') &&
+      IMAGE_USAGE_MODEL_PATTERN.test('fal/bytedance/seedream/v5.5/edit') &&
+      IMAGE_USAGE_MODEL_PATTERN.test('openai/gpt-image-2.5-flare') &&
+      // The type measurement and the cut-out are the poster engine's own cost, not a picture.
+      !IMAGE_USAGE_MODEL_PATTERN.test('fal/fal-ai/ideogram/v3/layerize-text') &&
+      !IMAGE_USAGE_MODEL_PATTERN.test('fal/fal-ai/birefnet/v2');
+    check(ok, 'Seedream resolves as an image model and counts as pictures; measuring and cut-outs don’t');
+  }
+
+  // What a poster costs: the design, plus its measurement, plus a fee for every reference.
+  {
+    const design = FAL_PRICES[FAL_MODELS.seedreamEdit](1.31, 2);
+    const measure = FAL_PRICES[FAL_MODELS.layerize](1);
+    const total = design + measure;
+    check(Math.abs(design - 0.054) < 0.0001 && Math.abs(measure - 0.09) < 0.0001 && total < 0.16, `a poster costs about ${(total * 100).toFixed(1)} US cents (design ${(design * 100).toFixed(1)}, measurement ${(measure * 100).toFixed(1)})`);
   }
 
   // The brand's own words reach the AI.

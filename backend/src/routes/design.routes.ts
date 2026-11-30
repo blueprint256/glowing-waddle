@@ -12,7 +12,7 @@ import { validateMongoId } from '../middleware/validation';
 import { assertAllowance } from '../services/aiAllowance';
 import { AIError } from '../lib/aiError';
 import { DesignError } from '../services/designPipeline';
-import { editDesign, exportSizes, findDesign, printDesign } from '../services/designEdits';
+import { editDesign } from '../services/designEdits';
 import { applyPack, brandId, engineKit, loadBrandKit, mergeVersions, storeLogoFiles, syncCompanyLogo } from '../services/designBrand';
 import { BRAND_PACKS, packById } from '../design/packs';
 import { FONTS, FONT_DIR, FONT_CONTENT_TYPE, fontFormatOf, isCustomFontId } from '../design/fonts';
@@ -26,9 +26,8 @@ import { isHex } from '../design/color';
  *   GET  /api/design/jobs/:jobId                 progress of one
  *   GET  /api/design/tasks/:id/jobs/latest       the post's latest job (to pick up progress again)
  *   POST /api/design/tasks/:id/posters/:ref/edit type on the poster, or describe a change
- *   POST /api/design/tasks/:id/posters/:ref/print  A4/A3 PDF
  *   GET/PUT /api/design/brand-kit, logos, partners and fonts: the account's brand kit (Settings › Brand)
- *   GET  /api/design/catalog                     designs, packs, fonts and formats (for the screens)
+ *   GET  /api/design/catalog                     packs, fonts and the poster shape (for the screens)
  */
 
 const router = express.Router();
@@ -197,42 +196,6 @@ router.post('/tasks/:id/posters/:ref/edit', isAuthenticated, canManageTasks, val
   }
 });
 
-router.post('/tasks/:id/posters/:ref/print', isAuthenticated, canManageTasks, validateMongoId('id'), checkTaskOwnership, async (req: Request, res: Response) => {
-  try {
-    const task = await Task.findById(req.params.id);
-    if (!task) throw new DesignError(404, 'Post not found');
-    const size = req.body?.size === 'a3' ? 'a3' : 'a4';
-    const ref = String(req.params.ref);
-    const { design } = findDesign(task, ref);
-    const cached = (design as any)[`pdf_${size}`];
-    if (cached) return res.json({ success: true, url: cached });
-    const url = await printDesign(task, ref, size);
-    (design as any)[`pdf_${size}`] = url;
-    if (ref === 'current') task.markModified('pictureDesign');
-    else task.markModified('aiDrafts');
-    await task.save();
-    res.json({ success: true, url });
-  } catch (error) {
-    fail(res, error, 'Couldn’t make the print file.');
-  }
-});
-
-/** The poster in every other social shape its design has (files to download, not drafts). */
-router.post('/tasks/:id/posters/:ref/sizes', isAuthenticated, canManageTasks, validateMongoId('id'), checkTaskOwnership, async (req: Request, res: Response) => {
-  try {
-    const task = await Task.findById(req.params.id);
-    if (!task) throw new DesignError(404, 'Post not found');
-    const ref = String(req.params.ref);
-    const result = await exportSizes(task, ref);
-    if (ref === 'current') task.markModified('pictureDesign');
-    else task.markModified('aiDrafts');
-    await task.save();
-    res.json({ success: true, ...result });
-  } catch (error) {
-    fail(res, error, 'Couldn’t make the other sizes.');
-  }
-});
-
 // ---------------------------------------------------------------------------
 // Catalogue
 // ---------------------------------------------------------------------------
@@ -248,7 +211,8 @@ router.get('/catalog', isAuthenticated, async (_req: Request, res: Response) => 
       designs: [],
       packs: BRAND_PACKS.map((p) => ({ id: p.id, name: p.name, colors: p.colors, fonts: p.fonts, rules: p.rules, palette: p.palette })),
       fonts: FONTS.map((f) => ({ id: f.id, family: f.family, category: f.category, note: f.note || null, faces: f.files.map((x) => ({ path: `/design/font-files/${x.file.split('/').map(encodeURIComponent).join('/')}`, style: x.style, weight: x.weight, stretch: x.stretch || null })) })),
-      formats: Object.values(FORMATS).map((f) => ({ id: f.id, label: f.label, width: f.width, height: f.height, print: !!f.print }))
+      // One social shape: the one the engine designs, measures and checks at.
+      formats: Object.values(FORMATS).filter((f) => f.id === 'portrait').map((f) => ({ id: f.id, label: f.label, width: f.width, height: f.height, print: !!f.print }))
     });
   } catch (error) {
     fail(res, error, 'Couldn’t load the catalogue.');
@@ -541,13 +505,13 @@ router.delete('/brand-kit/fonts/:fontId', isAuthenticated, canManageTasks, async
 // ---------------------------------------------------------------------------
 
 /**
- * The poster engine's health for admins (Settings › AI and the connector): the keys it uses (Claude
- * reads concepts into scenes; the image model draws concepts; fal.ai runs Qwen and the cut-outs),
- * the renderer, and the models used for each step.
+ * The poster engine's health for admins (Settings › AI and the connector): the keys each step needs
+ * — fal.ai for Seedream, which designs the poster, and for Ideogram, which measures its type;
+ * Anthropic for the words, the review and described changes — plus the renderer and the models used.
  */
 router.get('/admin/status', isAuthenticated, isSystemAdmin, async (_req: Request, res: Response) => {
   try {
-    const { getProviderKey, currentImageModel } = await import('../services/llmService');
+    const { getProviderKey } = await import('../services/llmService');
     const has = async (p: 'anthropic' | 'openai' | 'fal') => {
       try {
         return Boolean(await getProviderKey(p));
@@ -556,25 +520,32 @@ router.get('/admin/status', isAuthenticated, isSystemAdmin, async (_req: Request
       }
     };
     const [anthropic, openai, fal] = await Promise.all([has('anthropic'), has('openai'), has('fal')]);
-    const [{ rendererStatus }, { cutoutAvailable }, { DESIGN_MODELS }, { imageModelInfo }] = await Promise.all([import('../design/renderer'), import('../services/cutout'), import('../design/claude'), import('../lib/imageModels')]);
+    const [{ rendererStatus }, { cutoutAvailable }, { DESIGN_MODELS }, { FAL_MODELS }] = await Promise.all([
+      import('../design/renderer'),
+      import('../services/cutout'),
+      import('../design/claude'),
+      import('../services/falService')
+    ]);
     const renderer = await rendererStatus();
-    const conceptModel = await currentImageModel('create', 'design');
-    const conceptOnFal = imageModelInfo(conceptModel)?.provider === 'fal';
-    const imageKey = conceptOnFal ? fal : openai;
     const problems: string[] = [];
-    if (!anthropic) problems.push('No Anthropic (Claude) key: posters are plain layouts from the brief (no concepts, review or described edits). Add the key in Settings › AI.');
-    if (!imageKey) problems.push(`No ${conceptOnFal ? 'fal.ai' : 'OpenAI'} key for the poster image model (${conceptModel}): posters are plain layouts from the brief.`);
-    if (!fal && !cutoutAvailable()) problems.push('No fal.ai key: people can’t break out of photo frames (SAM 3 cut-outs) and Qwen can’t be used. Add the key in Settings › AI.');
+    if (!fal) problems.push('No fal.ai key: posters can’t be designed or measured, so they fall back to plain layouts from the brief. Add the key in Settings › AI.');
+    if (!anthropic) problems.push('No Anthropic (Claude) key: the poster’s words are read from the brief in code instead of written, and there is no review or described editing. Add the key in Settings › AI.');
     if (!renderer.ok) problems.push(`The poster renderer can’t start: ${renderer.error || 'unknown error'}`);
     res.json({
       success: true,
-      ready: anthropic && imageKey && renderer.ok,
+      ready: fal && renderer.ok,
       anthropic,
       openai,
       fal,
       renderer,
-      cutouts: cutoutAvailable() ? 'server model' : fal ? 'SAM 3 / BiRefNet on fal.ai' : false,
-      models: { concept: conceptModel, scene_reader: DESIGN_MODELS.director, review: DESIGN_MODELS.critic, quick_edits: DESIGN_MODELS.quick },
+      cutouts: cutoutAvailable() ? 'server model' : fal ? 'BiRefNet on fal.ai' : false,
+      models: {
+        design: FAL_MODELS.seedreamEdit,
+        type_measurement: FAL_MODELS.layerize,
+        words: DESIGN_MODELS.quick,
+        review: DESIGN_MODELS.critic,
+        quick_edits: DESIGN_MODELS.quick
+      },
       problems
     });
   } catch (error) {

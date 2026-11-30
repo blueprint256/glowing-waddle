@@ -117,7 +117,7 @@ export async function applyMask(rgba: Buffer, mask: Buffer, width: number, heigh
   if (coverage < 0.03 || coverage > 0.85) return null;
 
   // Keep the largest solid region (the subject) and what touches it; drop islands. With "all" (a
-  // named subject found by SAM 3, e.g. several people), every sizeable region stays.
+  // whole foreground, which can be several people), every sizeable region stays.
   const keep = options.all ? sizeableRegions(alpha, width, height) : largestRegion(alpha, width, height);
   if (!keep) return null;
   let x0 = width;
@@ -272,10 +272,10 @@ export const CutoutCache =
   );
 
 /**
- * The subject of a photo, cut out and stored (cached by the photo's bytes and the subject asked for).
- * Who cuts it out, in order: the model on the server (CUTOUT_MODEL), SAM 3 on fal.ai for a named
- * subject ("the woman holding the baby"; default "person", every person kept), or BiRefNet on
- * fal.ai (the main subject). Null when none is set up, or when the photo has no clear subject.
+ * The subject of a photo, cut out and stored (cached by the photo's bytes). Who cuts it out: the
+ * model on the server (CUTOUT_MODEL), else BiRefNet on fal.ai; both lift the whole foreground, so
+ * a group photo keeps everyone in it. Null when neither is set up, or when the photo has no clear
+ * subject. `subject` is kept for the cache key and for callers that record what they wanted.
  * Segmentation only decides which pixels belong to the subject: the pixels are always the photo's.
  */
 export async function cutout(
@@ -296,23 +296,15 @@ export async function cutout(
     const { data, info } = await sharp(photo, { failOn: 'none' }).rotate().resize(2000, 2000, { fit: 'inside', withoutEnlargement: true }).ensureAlpha().raw().toBuffer({ resolveWithObject: true });
     const png = await sharp(data, { raw: { width: info.width, height: info.height, channels: 4 } }).png().toBuffer();
     let mask: Buffer | null = null;
-    let all = false;
     if (local) mask = await predictMask(png, info.width, info.height);
     else {
-      const { sam3Mask, removeBackground } = await import('./falService');
-      const found = await sam3Mask({ image: png, prompt: subject || 'person', userId: options.userId, promptName: 'Design · cut-out' }).catch((e) => {
-        console.error('[cutout] SAM 3 failed:', e?.message);
-        return null;
-      });
-      if (found) {
-        mask = await sharp(found.mask, { raw: { width: found.width, height: found.height, channels: 1 } }).resize(info.width, info.height, { fit: 'fill' }).extractChannel(0).raw().toBuffer();
-        all = true;
-      } else {
-        const cut = await removeBackground({ image: png, userId: options.userId, promptName: 'Design · cut-out' });
-        mask = await sharp(cut).resize(info.width, info.height, { fit: 'fill' }).ensureAlpha().extractChannel(3).raw().toBuffer();
-      }
+      // BiRefNet lifts the whole foreground. There is no subject-prompted mask any more: the poster
+      // engine only ever cuts out a photograph that is already of the person it needs.
+      const { removeBackground } = await import('./falService');
+      const cut = await removeBackground({ image: png, userId: options.userId, promptName: 'Design · cut-out' });
+      mask = await sharp(cut).resize(info.width, info.height, { fit: 'fill' }).ensureAlpha().extractChannel(3).raw().toBuffer();
     }
-    const result = mask ? await applyMask(data, mask, info.width, info.height, { all }) : null;
+    const result = mask ? await applyMask(data, mask, info.width, info.height) : null;
     const url = result ? await store(result.png) : null;
     const edges = result ? await cutoutEdges(result.png) : undefined;
     await CutoutCache.create({ hash, url, width: result?.width || 0, height: result?.height || 0, box: result?.box || { x: 0, y: 0, w: 0, h: 0 }, coverage: result?.coverage || 0, edges }).catch(() => undefined);

@@ -19,7 +19,7 @@ export type ImageProvider = 'openai' | 'fal';
 export interface ImageModelInfo {
   id: string;
   label: string;
-  /** Who runs it: OpenAI, or fal.ai (Qwen; its key in Settings › AI). */
+  /** Who runs it: OpenAI, or fal.ai (Seedream; its key in Settings › AI). */
   provider: ImageProvider;
   /** fal models: the model's id on fal, and the model that does edits for it. */
   fal?: { create: string; edit: string };
@@ -38,11 +38,11 @@ export const IMAGE_MODELS: ImageModelInfo[] = [
   { id: 'gpt-image-2.5-sunburst', label: 'GPT-Image-2.5 Sunburst (precise editing)', provider: 'openai', price: { textIn: 5, imageIn: 8, out: 30 }, inputFidelity: false },
   { id: 'gpt-image-2', label: 'GPT Image 2', provider: 'openai', price: { textIn: 5, imageIn: 8, out: 30 }, inputFidelity: false },
   {
-    id: 'qwen-image',
-    label: 'Qwen-Image (fal.ai; edits with Qwen-Image-Edit-Plus)',
+    id: 'seedream-5.5',
+    label: 'Seedream 5.5 (fal.ai; the poster engine’s own model)',
     provider: 'fal',
-    fal: { create: 'fal-ai/qwen-image', edit: 'fal-ai/qwen-image-edit-plus' },
-    perImage: 0.02,
+    fal: { create: 'bytedance/seedream/v5.5/text-to-image', edit: 'bytedance/seedream/v5.5/edit' },
+    perImage: 0.03,
     price: { textIn: 0, imageIn: 0, out: 0 },
     inputFidelity: false
   },
@@ -54,10 +54,10 @@ export const IMAGE_MODELS: ImageModelInfo[] = [
 export const DEFAULT_IMAGE_MODEL = 'gpt-image-2.5-flare';
 export const DEFAULT_EDIT_MODEL = 'gpt-image-2.5-sunburst';
 
-/** Image models log as "openai/<model>" or "fal/fal-ai/qwen-image…"; this matches all of them. */
-export const IMAGE_USAGE_MODEL_PATTERN = /^(openai\/gpt-image|fal\/fal-ai\/qwen-image(?!-layered))/;
+/** Image models log as "openai/<model>" or "fal/bytedance/seedream…"; this matches all of them. */
+export const IMAGE_USAGE_MODEL_PATTERN = /^(openai\/gpt-image|fal\/bytedance\/seedream)/;
 
-export const isImageModelId = (v: unknown): v is string => typeof v === 'string' && /^(gpt-image|qwen-image)/.test(v.trim());
+export const isImageModelId = (v: unknown): v is string => typeof v === 'string' && /^(gpt-image|seedream)/.test(v.trim());
 
 export function imageModelInfo(id: string | null | undefined): ImageModelInfo | undefined {
   return IMAGE_MODELS.find((m) => m.id === (id || '').trim());

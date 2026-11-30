@@ -7,7 +7,7 @@ import type { PostAIDraft, PosterFormat, PosterText } from '../types';
  * the post's drafts (kind "design").
  */
 
-export type PosterJobStage = 'queued' | 'reading' | 'photo' | 'directing' | 'background' | 'rendering' | 'checking' | 'reviewing' | 'saving' | 'done';
+export type PosterJobStage = 'queued' | 'reading' | 'directing' | 'rendering' | 'checking' | 'reviewing' | 'saving' | 'done';
 
 export interface PosterJob {
   id: string;
@@ -41,25 +41,20 @@ export interface PosterTextEdits extends Partial<Record<Exclude<keyof PosterText
   badge?: PosterText['badge'] | null;
 }
 
-/** Changes from buttons, applied without AI. `layer` is a photo layer's id (default: the first photo). */
+/**
+ * Changes from buttons. `redesign` draws the poster again through the image model, keeping its
+ * words: the poster's photography and graphic shapes are one picture, so there is nothing to crop.
+ */
 export type QuickOp =
   | { op: 'headline_size'; scale: number }
   | { op: 'swap_colours' }
-  | { op: 'change_format'; format: PosterFormat }
   | { op: 'remove_sponsor'; name: string }
-  | { op: 'photo_zoom'; layer?: string; scale: number }
-  | { op: 'photo_move'; layer?: string; dx: number; dy: number }
-  | { op: 'photo_fade'; layer?: string; side: 'left' | 'right' | 'top' | 'bottom' | 'edges' | 'none'; size?: number }
-  | { op: 'photo_tint'; layer?: string; color: 'primary' | 'secondary' | 'accent' | 'ink' | 'paper' | 'none'; amount?: number; mode?: 'tint' | 'duotone' | 'darken' }
-  | { op: 'photo_shape'; layer?: string; shape: PhotoFrameShape }
-  | { op: 'photo_breakout'; layer?: string; on: boolean }
-  | { op: 'swap_photo'; layer?: string; url: string };
-
-export type PhotoFrameShape = 'rect' | 'rounded' | 'circle' | 'arch' | 'slant-left' | 'slant-right' | 'blob';
+  | { op: 'set_backdrop'; kind: 'color' | 'gradient'; color: 'primary' | 'secondary' | 'accent' | 'ink' | 'paper'; to?: 'primary' | 'secondary' | 'accent' | 'ink' | 'paper'; angle?: number }
+  | { op: 'redesign'; note: string };
 
 /** What the editor needs to know of a poster's scene (its layers). */
 export interface SceneSummary {
-  layers: { id: string; type: 'shape' | 'photo' | 'text' | 'logo' | 'partners'; role?: string; shape?: string; fade?: { side: string; size: number }; tint?: { color: string }; breakout?: string | null; photo?: number }[];
+  layers: { id: string; type: 'shape' | 'photo' | 'text' | 'logo' | 'partners'; role?: string }[];
 }
 
 export interface PosterEditBody {
@@ -193,12 +188,6 @@ export const designAPI = {
   latestJob: (taskId: string) => api.get<{ job: PosterJob | null }>(`/design/tasks/${taskId}/jobs/latest`).then((r) => r.data.job),
   /** ref: "current" (the post's picture) or a draft id. */
   edit: (taskId: string, ref: string, body: PosterEditBody) => api.post<PosterEditAnswer>(`/design/tasks/${taskId}/posters/${encodeURIComponent(ref)}/edit`, body).then((r) => r.data),
-  /** The poster in every other social shape its design has (files, not drafts). */
-  sizes: (taskId: string, ref: string) =>
-    api
-      .post<{ sizes: { format: PosterFormat; url: string }[]; skipped: { format: PosterFormat; reason: string }[] }>(`/design/tasks/${taskId}/posters/${encodeURIComponent(ref)}/sizes`)
-      .then((r) => r.data),
-  print: (taskId: string, ref: string, size: 'a4' | 'a3') => api.post<{ url: string }>(`/design/tasks/${taskId}/posters/${encodeURIComponent(ref)}/print`, { size }).then((r) => r.data.url),
 
   catalog: (): Promise<DesignCatalog> => {
     if (!catalogCache) {
@@ -281,21 +270,16 @@ export const kitFontFamily = (id: string | undefined, fonts: CatalogFont[]) => {
   return f ? `"kit-${f.id}", ${f.category === 'serif' ? 'Georgia, serif' : f.category === 'script' ? 'cursive' : 'system-ui, sans-serif'}` : 'inherit';
 };
 
+/** Posters are designed and measured at one social shape. */
 export const POSTER_FORMATS: { value: PosterFormat; label: string; hint: string; ratio: string; print?: boolean }[] = [
-  { value: 'portrait', label: 'Portrait', hint: '4:5 · Instagram, Facebook', ratio: '4 / 5' },
-  { value: 'square', label: 'Square', hint: '1:1 · every platform', ratio: '1 / 1' },
-  { value: 'story', label: 'Story', hint: '9:16 · Status, Stories', ratio: '9 / 16' },
-  { value: 'landscape', label: 'Landscape', hint: '3:2 · LinkedIn, X', ratio: '3 / 2' },
-  { value: 'a4', label: 'A4 poster', hint: 'Print · notice boards', ratio: '1 / 1.414', print: true }
+  { value: 'portrait', label: 'Portrait', hint: '4:5 · Instagram, Facebook', ratio: '4 / 5' }
 ];
 
 export const STAGE_TEXT: Record<PosterJobStage, string> = {
   queued: 'Waiting to start',
-  reading: 'Looking at your photos',
-  photo: 'Creating a photo',
-  directing: 'Planning the layouts',
-  background: 'Painting a background',
-  rendering: 'Setting the type',
+  reading: 'Writing the words',
+  directing: 'Designing the posters',
+  rendering: 'Setting your type',
   checking: 'Checking every detail',
   reviewing: 'Choosing the best ones',
   saving: 'Saving your options',
@@ -313,9 +297,9 @@ export interface PosterEngineStatus {
   openai: boolean;
   fal: boolean;
   renderer: { ok: boolean; error?: string };
-  /** How people are cut out of photos ("server model", "SAM 3 / BiRefNet on fal.ai"), or false. */
+  /** How people are cut out of photos ("server model", "BiRefNet on fal.ai"), or false. */
   cutouts: string | false;
-  models: { concept: string; scene_reader: string; review: string; quick_edits: string };
+  models: { design: string; type_measurement: string; words: string; review: string; quick_edits: string };
   problems: string[];
 }
 

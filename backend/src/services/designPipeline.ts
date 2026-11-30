@@ -8,18 +8,18 @@ import { LibraryAsset } from '../models/LibraryAsset';
 import type { IDesignJob, DesignJobStage } from '../models/DesignJob';
 import { DesignJob } from '../models/DesignJob';
 import { getProviderKey } from './llmService';
+import { falAvailable } from './falService';
 import { loadPicture } from './postPicture';
 import { addDraft, deleteUnusedPictures, newId } from './posts';
 import { DESIGN_USAGE_LABEL } from './aiAllowance';
 import { brandVoice, engineKit, loadBrandKit, sponsorFromPartner, upgradeKitLogos } from './designBrand';
 import { objectKeyFromUrl, uploadBufferToS3 } from '../utils/s3Service';
 import { renderDesign, type RenderResult } from '../design/renderer';
-import { isFormatId } from '../design/formats';
 import { findFocal, photoStats } from '../design/assets';
 import { callClaudeTool, DESIGN_MODELS, type ClaudeImage } from '../design/claude';
 import { copyWithoutAI } from '../design/brief';
 import { POSTER_ASPECT, fallbackScene, keepGutters, repairScene, sceneDoc, sceneTemplate, separateText, type SceneDoc } from '../design/scene';
-import { sceneOptions, type SceneOption } from './designScene';
+import { posterOptions, type PosterOption } from './designPoster';
 import { CRITIC_SYSTEM, CRITIC_TOOL, applyRanking, type CriticRanking } from '../design/critic';
 import { checkScore, editableAreas, hasErrors } from '../design/checks';
 import type { BrandKit, FormatId, PhotoSlot, SponsorSlot } from '../design/types';
@@ -112,11 +112,11 @@ async function stage(job: IDesignJob, s: DesignJobStage, progress: number): Prom
 }
 
 interface Rendered {
-  option: SceneOption;
+  option: PosterOption;
   result: RenderResult;
 }
 
-async function renderOption(option: SceneOption, kit: BrandKit): Promise<Rendered> {
+async function renderOption(option: PosterOption, kit: BrandKit): Promise<Rendered> {
   const result = await renderDesign(option.design, option.doc, kit, loader, { type: 'jpeg', quality: 90 });
   return { option, result };
 }
@@ -208,23 +208,13 @@ export async function runDesignJob(job: IDesignJob): Promise<void> {
   await upgradeKitLogos(kitDoc);
   const kit = engineKit(kitDoc);
   if (!kit.logos.some((l) => l.role === 'primary')) throw new DesignError(400, 'Add your logo in Settings › Brand first: every poster carries it.');
-  const format: FormatId = isFormatId(job.request.format) ? job.request.format : 'portrait';
-  let photoNote = '';
-  // No photo given and the person asked for one: the image AI makes a real photo first.
-  if (job.request.aiPhoto && !(job.request.photoUrls || []).length) {
-    await stage(job, 'photo', 0.08);
-    try {
-      const { photoForPoster } = await import('./postPicture');
-      const url = await photoForPoster(task, { format, userId, brief: job.request.brief });
-      await task.save();
-      job.request.photoUrls = [url];
-      job.markModified('request');
-      await job.save();
-    } catch (error: any) {
-      console.error('[design] AI photo failed:', error?.message);
-      photoNote = 'The AI photo couldn’t be made, so these posters use no photo.';
-    }
-  }
+  // Posters are social posts: one portrait shape (4:5). Everything in this engine — the size
+  // Seedream draws at, the measurement, the reserved band — is built for that one shape, so a
+  // request for another is served as portrait rather than stretched into something untested.
+  const format: FormatId = 'portrait';
+  // No photograph given and the person asked for imagery: Seedream draws the photography itself as
+  // it designs, rather than a separate picture being made first and then designed around.
+  const inventPhoto = !!job.request.aiPhoto && !(job.request.photoUrls || []).length;
   const photos = await preparePhotos(job.request.photoUrls || []);
   const sponsors: SponsorSlot[] = (job.request.partnerIds || [])
     .map((id) => kitDoc.partners.find((p) => p.id === id))
@@ -237,12 +227,13 @@ export async function runDesignJob(job: IDesignJob): Promise<void> {
   const voice = await brandVoice(job.ownerId);
   const primary = kit.logos.find((l) => l.role === 'primary');
 
-  // 2) Concepts read into scenes (design/scene.ts), side by side.
+  // 2) The words, then the designs: Seedream draws each option, Ideogram measures its type.
   await stage(job, 'directing', 0.15);
   const apiKey = await anthropicKey();
-  let options: SceneOption[] = [];
-  if (apiKey) {
-    options = await sceneOptions({
+  let options: PosterOption[] = [];
+  let fontNote = '';
+  if (await falAvailable()) {
+    const made = await posterOptions({
       brief,
       caption: task.content || '',
       kit,
@@ -250,8 +241,13 @@ export async function runDesignJob(job: IDesignJob): Promise<void> {
       photos: photos.map((p) => ({ slot: p.slot, buffer: p.buffer, description: p.description })),
       sponsors,
       campaignLogoIds,
+      campaign: campaign?.name,
       voice,
       count: Math.min(3, count),
+      // DESIGN_BUDGET caps what one poster may spend (US$): options come off the run before
+      // anything is spent, rather than a run stopping half-way with the money already gone.
+      budget: Number(process.env.DESIGN_BUDGET) > 0 ? Number(process.env.DESIGN_BUDGET) : undefined,
+      inventPhoto,
       apiKey,
       userId,
       today: new Date(),
@@ -260,17 +256,25 @@ export async function runDesignJob(job: IDesignJob): Promise<void> {
         return logUsage(userId, name, model, usage, c, ms, ok, err);
       }
     });
-    if (!options.length) console.error('[design] No concept worked; using the plain posters.');
+    options = made.options;
+    cost += made.cost;
+    if (!options.length) console.error('[design] No option survived; using the plain posters.');
+    // Matching is not forcing: if the brand's own faces lost the match on most lines, the person is
+    // told rather than left to wonder why the type looks unfamiliar.
+    const share = options.length ? options.reduce((t, o) => t + o.brandFonts, 0) / options.length : 1;
+    if (options.length && share < 0.5) fontNote = 'Some type on these posters didn’t match your brand fonts.';
+  } else {
+    console.error('[design] No fal key; the poster engine can’t design. Using the plain posters.');
   }
   const notes = Array.from(new Set(options.map((o) => o.doc.scene.message).filter(Boolean)));
   // Posters from code (no AI, or every concept failed): the brief's words on a clean layout.
-  const fallbacks = (n: number, start = 0): SceneOption[] => {
+  const fallbacks = (n: number, start = 0): PosterOption[] => {
     const copy = copyWithoutAI(brief, campaign?.name);
     return Array.from({ length: n }, (_, i) => {
       const scene = fallbackScene({ copy, photos: photos.map((p) => p.slot), partners: sponsors.length, aspect: POSTER_ASPECT[format] || 0.8, variant: start + i });
       const id = `scene-plain${start + i}-${Date.now().toString(36)}`;
       const doc = sceneDoc({ id, format, scene, photos: photos.map((p) => p.slot), sponsors, primaryLogo: primary?.id || '', campaignLogos: campaignLogoIds });
-      return { doc, design: sceneTemplate(scene, id, format, doc.photos), why: 'A clean layout from your brief' };
+      return { doc, design: sceneTemplate(scene, id, format, doc.photos), why: 'A clean layout from your brief', cost: 0, brandFonts: 1 };
     });
   };
   if (!options.length) options = fallbacks(Math.min(2, count));
@@ -283,7 +287,7 @@ export async function runDesignJob(job: IDesignJob): Promise<void> {
   // 4) Fix what can be fixed, the way a designer would (colour, a panel behind words, a smaller
   // partner strip, a taller box, a photo shown less zoomed), twice at most; then shorter words.
   await stage(job, 'checking', 0.72);
-  const photoInfo = (o: SceneOption) => o.doc.photos;
+  const photoInfo = (o: PosterOption) => o.doc.photos;
   for (let round = 0; round < 2; round++) {
     for (const r of rendered.filter((x) => hasErrors(x.result.report.issues))) {
       const next = repairScene(r.option.doc.scene, r.result.report.issues, photoInfo(r.option));
@@ -379,7 +383,7 @@ export async function runDesignJob(job: IDesignJob): Promise<void> {
 
   await logUsage(userId, DESIGN_USAGE_LABEL, 'design/poster', { input: 0, output: 0 }, cost, Date.now() - started);
   job.draftIds = drafts.map((d) => d.id);
-  job.message = [photoNote, notes[0] || ''].filter(Boolean).join(' ').slice(0, 600) || undefined;
+  job.message = [fontNote, notes[0] || ''].filter(Boolean).join(' ').slice(0, 600) || undefined;
   job.cost = cost;
 }
 

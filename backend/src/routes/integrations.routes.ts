@@ -902,7 +902,7 @@ router.patch('/image-llm/default', isAuthenticated, isSystemAdmin, async (req: R
 });
 
 // ===========================
-// FAL.AI ROUTES (Qwen image models, SAM 3 cut-outs, background removal, layer splitting)
+// FAL.AI ROUTES (Seedream 5.5 poster design, Ideogram 3.0 type measurement, background removal)
 // ===========================
 
 router.get('/fal/status', isAuthenticated, isSystemAdmin, async (_req: Request, res: Response) => {

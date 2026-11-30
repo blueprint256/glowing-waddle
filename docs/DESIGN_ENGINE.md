@@ -5,17 +5,17 @@
 A post's picture comes from one place, **Create with AI** on the post, with two choices:
 
 - **Poster** (the default): this engine. The post's brief, the brand's real logo files, colours
-  and fonts, chosen partners and photos, laid out and checked. Every line stays editable (type on
-  it, or describe a change; edits are free), and it comes in other sizes and as a print PDF.
+  and fonts, chosen partners and photos, designed and checked. One shape: a 4:5 portrait social
+  poster. Every line stays editable (type on it, or describe a change; edits are free).
 - **Photo**: a picture with **no words** from the image model, for posts where the caption says
   it all. Its words come from the `generate-photo` command when an admin sets one, else the
   built-in prompt; every photo prompt ends with a no-words rule. The old `generate-poster` command
   is no longer used.
 
-**No photo?** A poster can ask the image AI for one first ("No photo? Let AI create one" in the
-panel; `ai_photo` in the connector). It's a realistic, word-free photo made from the brief, added to
-the post's pictures for reuse, and part of the poster (its usage is "Design · photo", not counted
-again). Each option is designed in a different direction, so they look clearly different.
+**No photo?** A poster can have its imagery imagined instead ("No photo? Let AI imagine the imagery"
+in the panel; `ai_photo` in the connector). No separate picture is made: Seedream draws the
+photography the brief describes as part of designing the poster. Each option is designed in a
+different direction, so they look clearly different.
 
 Changing a picture follows what it is: a designed poster is changed by this engine (the post's
 `image/change` route hands it over), a photo by the image model. Both share one monthly
@@ -24,70 +24,89 @@ allowance of **AI pictures** (a poster, however many options and edits, counts o
 **Plan with AI** writes each planned post's picture into its brief ("Poster facts: headline idea,
 date, time, place, figures", only facts given) so a poster can be made straight away and people
 can read and correct the facts first. **Blue and the connector** use the same engine:
-`generate_task_poster` (waits up to about 2 minutes, then `poster_status`), `create_task_photo`,
-`change_task_picture` and `poster_files` (other sizes, A4/A3 PDF). `ai_setup_status` and Settings ›
-AI show the engine's health (`GET /api/design/admin/status`): the Claude, OpenAI and fal.ai keys,
-the renderer, cut-outs and the model used for each step.
-## Scenes: how a poster is made
+`generate_task_poster` (waits up to about 2 minutes, then `poster_status`), `create_task_photo` and
+`change_task_picture`. `ai_setup_status` and Settings › AI show the engine's health
+(`GET /api/design/admin/status`): the fal.ai and Claude keys, the renderer, and the model used for
+each step.
+## How a poster is made
 
-Every poster is a **scene**: a stack of layers the AI plans and code draws (`design/scene.ts`).
-There is no fixed library of templates: each poster's layout comes from its own concept.
+Every poster is a **scene**: a stack of layers code draws (`design/scene.ts`). There is no library
+of templates, and no step anywhere that reads a layout back out of a picture. Every number in a
+scene comes from a measurement or from the brief.
 
 | Layer | What it is |
 | --- | --- |
-| backdrop | art the image model made (with its words, logos and photos removed), or a plain colour or gradient drawn in code |
+| backdrop | the designed poster with its words taken out — its photography, colour fields and graphic shapes in one picture — or a plain colour or gradient drawn in code |
 | shape | colour blocks, bands, circles, pills, slanted panels and arches, drawn in code |
-| photo | a real photo's own pixels in a frame (rectangle, rounded, circle, arch, slanted, soft blob or a traced organic shape), with the part of the photo shown, a fade, a brand-colour wash or duotone, and people breaking out of the frame (a cut-out of them on top) |
-| text | the real words (eyebrow, headline, subhead, details, button, badge, contact), fitted to their boxes in the brand fonts; a phrase marked with *stars* takes a second brand colour |
-| logo, partners | the real logo files (with their versions and clear space) and one strip of partner logos |
+| text | the real words (eyebrow, headline, subhead, details, button, badge, contact), set in the brand's fonts at the size and place they were measured at; a phrase marked with *stars* takes a second brand colour |
+| logo, partners | the real logo files (with their versions and clear space) and one strip of partner logos, in the band the image model was told to leave clear |
+| photo | a real photo's own pixels in a frame, used by the plain poster built in code when there are no AI keys |
 
-For each option, side by side (`services/designScene.ts`):
+Once per run, then once per option (`services/designPoster.ts`, `design/poster.ts`):
 
-0. **Art direction.** There is no list of layouts. For each run a random draw is made from the
-   studio's design vocabulary (`DESIGN_VOCAB`: composition, the photo's shape and place, colour,
-   type, one graphic accent, mood — thousands of combinations), and a quick Claude call turns the
-   draw into a written art direction for each option, judged against the subject and the photos
-   (about a tenth of a cent for the whole run). Without a Claude key the draw itself is the
-   direction. This is what keeps posters from looking alike while staying designed.
-1. **Concept.** The poster image model (Settings › AI › Image models › Posters: GPT-Image-2.5 by
-   default, or Qwen-Image on fal.ai) designs to that direction *with the post's photos*: it crops
-   them, cuts them into shapes, fades them, lets people overlap a frame, the way a designer would.
-   It is told never to add, remove or change people, and that the photograph is one element of a
-   designed poster rather than the poster itself. Its pixels are never used, so it is not asked to
-   reproduce the photograph faithfully: that would make it place the photo instead of designing.
-2. **Reading.** Claude (Sonnet) reads the concept and the real photos into a scene: where every
-   layer goes, each photo's frame and treatment and which part of the real photo it shows, the
-   brand's colours, and the real words from the brief (dates checked against the weekday).
-3. **Backdrop**, only when the scene keeps the concept's art: one image edit removes its words,
-   logos and photos. Flat or gradient grounds are drawn in code instead (free, crisp, editable).
-4. **Photos, in code.** Each real photo is matched against where the concept drew it (no AI call)
-   and placed exactly; organic frames are traced from where the concept differs from its backdrop
-   (Qwen-Image-Layered on fal.ai if that fails); people who break out of a frame are cut out with
-   **SAM 3** (fal.ai; the subject in a few words, once per photo, cached), else BiRefNet.
-5. **Draw, check, repair.** The scene is drawn in a sealed Chromium; every check runs; what fails
-   is repaired the way a designer would (auto colour, then a panel; a smaller partner strip; a
-   wider or taller box; boxes that give way to each other; words out of the logo's clear space; a
-   bigger logo; a photo shown less zoomed), twice at most, then shorter words. What still fails is
-   recorded in the AI usage log ("Design · scene checks": the render and the concept, to look at).
-6. **Review.** With more than one clean option, Claude ranks them by looking at them.
+0. **The words, first.** Claude Haiku writes the poster copy from the brief — a language model doing
+   a language job. Every date, time, place, name and figure is the brief's own; it never invents one.
+   All the options share the copy, so they carry identical facts. Without a Claude key the brief is
+   read into copy in code instead (`design/brief.ts`): shorter and plainer, still the brief's facts.
+1. **The design.** **Seedream 5.5** on fal.ai designs the poster *around those exact words*, at
+   1024×1280 (4:5), with the real photographs as references — up to two, because references are
+   charged for one by one and compete with each other — and the brand palette in the prompt. It is
+   told to leave the foot of the poster calm and to **draw no logo of any kind**: a logo is a
+   trademark, and a model's version of one is always close and wrong. Because the type is part of
+   the composition rather than laid on afterwards, its posters read as designed; and because a fresh
+   direction goes in with every option, no two are alike.
+2. **The measurement.** **Ideogram 3.0 Layerize Text** on fal.ai hands back the poster with its
+   words removed, plus every line of type as data: where it sits, how big, what colour, which role,
+   its alignment and line spacing. The brand's own font files go in as candidates for the match
+   (`services/designFonts.ts`: the headline weight, a secondary heading, body, small print).
+3. **The scene, in code.** The text-free picture becomes the backdrop. Each piece of copy is matched
+   to its measurement: the largest line is the headline, what sits above it the eyebrow, the largest
+   line below it the supporting line, short factual lines the details, a short line low down the
+   button. Each measured colour **snaps to the nearest brand colour**, which turns the model's
+   approximation into the brand's exact value. Each box is given a little headroom and the renderer
+   sets the words at the measured size, coming down from it only where the brand's own typeface needs
+   the room. The reserved band gets the real logo files, and the partner strip beside them.
+4. **Draw, check, repair.** The scene is drawn in a sealed Chromium; every check runs; what fails is
+   repaired the way a designer would (auto colour, then a panel; a smaller partner strip; a wider or
+   taller box; boxes that give way to each other; words out of the logo's clear space; a bigger
+   logo), twice at most, then shorter words.
+5. **Review.** With more than one clean option, Claude ranks them by looking at them.
 
-The finished poster always shows the photos' own pixels: no image model redraws a face.
+An option whose design or measurement fails is **dropped**, with the picture kept in the AI usage log
+so the run can be read. It is never given a guessed layout: guessing one is what the engine before
+this was doing, and it was what made good designs worse.
 
-**Without AI keys** (or when every concept fails), a clean poster is made from the brief in code
+**Matching is not forcing.** Ideogram matches the lettering it sees against the candidate fonts; it
+does not promise to choose yours. So the share of lines that kept a brand face is recorded on every
+poster ("Design · brand type match" in the usage log), and if most lines lost the match the person is
+told rather than left wondering why the type looks unfamiliar.
+
+**No cut-outs.** Seedream draws the photography itself and decides what it does in the design — knock
+the background out, cut two people out of three, let someone overlap an edge — and it does that better
+than code can direct. So nothing here crops, keys or fits a photo. BiRefNet stays wired for one job
+only: lifting a named real person off their background if a redrawn likeness of them will not do. That
+path is not used by default; the hook is there if a real test shows likeness drifting on a named person.
+
+**Without AI keys** (or when every option fails), a clean poster is made from the brief in code
 (`fallbackScene`): the brief's facts become the words ("Call to action: …" becomes the button,
-"Photo: …" notes stay off), stacked so nothing collides, in the brand's colours.
+"Photo: …" notes stay off), stacked so nothing collides, in the brand's colours, with the post's
+real photographs placed in frames.
 
-**Cost per option**: a concept (about 2 US cents), Claude's reading (about 2), a backdrop edit only
-for art (about 2), cut-outs half a cent per photo once, and the art direction about a tenth of a
-cent for the whole run. About 4–7 cents an option.
+**Cost per option**: the design about 3 US cents plus 1.2 cents for each reference, the type
+measurement 9 cents, and the words about a tenth of a cent for the whole run. **About 13–15 cents an
+option.**
 
 ## The checks (every option, before anyone sees it)
 
 Words: overflow, minimum sizes, contrast (WCAG, against what's actually behind them), overlap,
-covered by something, running across a photo's edge, over a person or a face. Logos: minimum size,
-clear space, cut off, partners outweighing the brand's own logo, missing partners. Photos: enlarged too
-far (on screen past about 2.4×; on paper under 85 dpi). Errors stop an option; warnings lower its
-score.
+covered by something. Logos: minimum size, clear space, cut off, partners outweighing the brand's own
+logo, missing partners. Errors stop an option; warnings lower its score.
+
+Overflow is the check that matters most now, and it is why the renderer's type fitter is load-bearing:
+the measured box was tight to the typeface the image model drew, and the brand's own face has its own
+widths. The checks that concern photographs — running across a photo's edge, over a person or a face,
+a photo enlarged too far — still run, and still apply to the plain poster built in code, which is the
+only path that places a photograph in a frame.
 ## Brand (Settings → Brand)
 
 One page per account, for every kind of organisation (NGOs, businesses, schools, clubs): who you
@@ -113,51 +132,53 @@ outline is measured. On every poster each logo gets the version that reaches 4.5
 behind it (3:1 at the least): uploaded versions first; for a one-colour logo the app also makes its
 white and dark versions (the same artwork brand centres supply) and uses them only where needed.
 If nothing reads, the logo sits on a light or dark plate. Logos are never otherwise recoloured.
-## Editing, other sizes and printing
+## Editing
 
 Every change is a new draft next to the one changed (`services/designEdits.ts`, `design/edits.ts`):
 
 - **Typing** on the poster: any line, the details, the badge. A line the poster doesn't have yet
   (a subhead, a button) gets its own layer.
-- **One tap, no AI**: headline size, swap colours, another shape; and the photo: closer, show more,
-  move, fade, frame shape, colour wash, people over the frame, another of the post's photos.
-- **Described** ("fade the photo into the blue", "move the logo to the bottom"): Claude Haiku turns
-  it into the same operations, on any layer. Changes that break a hard brand rule are explained
-  instead. A new backdrop picture is the only change that calls the image model.
+- **One tap**: headline size, swap the brand colours, drop a partner, or **design it again**.
+- **Described** ("make it warmer", "move the logo to the bottom"): Claude Haiku turns it into
+  operations on the layers. Changes that break a hard brand rule are explained instead.
 
-**Other shapes** (feed, story, landscape; A4/A3 PDFs): a close shape is fitted in code; a very
-different one (a portrait poster as a landscape banner) is laid out again by Claude Haiku (about a
-third of a cent), each photo keeping the part it showed. Without a Claude key the layout keeps its
-percentages and the checks decide.
+A change to the **design itself** is not a nudge. The poster's photography and graphic shapes are one
+picture, so there is nothing to crop or reframe; asking for a different composition, mood or treatment
+draws the poster again through Seedream with the person's note added to the direction, keeping the
+poster's words exactly as they are (`redesign`). Nudging a finished composition around is what made
+posters worse before, and the engine no longer offers it. The photographs a poster was designed from
+travel with its document (`references`) so a redesign can use them again.
 
 ## Cleaning up
 
-A poster's own picture is deleted when its draft goes. Its side files (concepts and backdrops,
-cut-out people, print PDFs: the `design-backgrounds/`, `design-cutouts/` and `post-prints/` folders) are
-swept once a day: anything older than a week that no poster refers to is deleted. Cut-outs are also
-kept for 30 days after they're made, so the same photo isn't cut out twice. `DESIGN_SWEEP=off`
-skips it on an instance.
+A poster's own picture is deleted when its draft goes. Its side files (the designed poster before its
+words were removed, and the text-free backdrop, in `design-backgrounds/`; cut-out people in
+`design-cutouts/`; and the print PDFs of posters made by the older engine, in `post-prints/`) are swept
+once a day: anything older than a week that no poster refers to is deleted. Cut-outs are also kept for
+30 days after they're made, so the same photo isn't cut out twice. `DESIGN_SWEEP=off` skips it on an
+instance. Brand font files (`brand-fonts/`) are never swept: the type measurement fetches them.
 ## Allowance
 
 Posters and photos share one monthly allowance of **AI pictures** (`aiImagesPerMonth` in AppConfig,
 default 30; per user in Admin › Users). A poster counts once however many options it has; poster
-edits, other sizes and prints are free, and a poster's own AI steps (its concepts, backdrops,
-cut-outs, review) aren't counted again. An AI photo or a change to a photo counts one. The older `designs` allowance
+edits are free, and a poster's own AI steps (the words, the design, the type measurement, the review)
+aren't counted again. An AI photo or a change to a photo counts one. The older `designs` allowance
 (`aiDesignsPerMonth`) is no longer used.
 ## Deploying
 
-1. Keys in **Settings › AI**: **Anthropic** (reads concepts into scenes, review, changes, new
-   shapes) and **OpenAI** (concepts and AI photos with GPT-Image-2.5). **fal.ai** runs Qwen-Image
-   and Qwen-Image-Edit-Plus (if chosen as the image model), SAM 3 and BiRefNet (people breaking out
-   of frames) and Qwen-Image-Layered (organic frames), or `FAL_KEY` in `.env`. Settings › AI ›
-   Poster engine says whether everything is ready.
+1. Keys in **Settings › AI**. **fal.ai** is the one posters cannot do without: Seedream 5.5 designs
+   them and Ideogram 3.0 measures their type (or `FAL_KEY` in `.env`). **Anthropic** writes the
+   words, reviews the options and makes described changes; without it posters still work, from the
+   brief read in code. **OpenAI** is only for AI photos now. Settings › AI › Poster engine says
+   whether everything is ready.
 2. `cd backend && npm install` (adds `playwright-core`).
 3. A Chromium for the renderer: `npx playwright install chromium` (as the app's user), or a system
    Chrome with `DESIGN_CHROME_PATH=/path/to/chrome`. On Linux, `npx playwright install-deps chromium`.
 4. Memory: about 8 GB for the server (Chromium plus image work). Posters render one at a time per
    instance by default (`DESIGN_WORKER_CONCURRENCY`).
 5. Optional: a cut-out model on the server instead of fal.ai (`npm install onnxruntime-node`,
-   `CUTOUT_MODEL=/path/model.onnx`, `CUTOUT_MODEL_KIND=birefnet|u2net`).
+   `CUTOUT_MODEL=/path/model.onnx`, `CUTOUT_MODEL_KIND=birefnet|u2net`). Only the plain poster and
+   the unused exact-person path need it.
 
 Settings (`backend/.env`):
 
@@ -165,6 +186,7 @@ Settings (`backend/.env`):
 | --- | --- |
 | `FAL_KEY` | fal.ai key (if not saved in Settings › AI) |
 | `DESIGN_CHROME_PATH` | Chrome/Chromium to render with (else Playwright's own) |
+| `DESIGN_BUDGET` | Most one poster may spend (US$); options come off the run before anything is spent |
 | `DESIGN_WORKER=off` | Don't run the poster worker on this instance |
 | `DESIGN_WORKER_CONCURRENCY` | Posters rendered at once per instance (default 1) |
 | `CUTOUT_MODEL`, `CUTOUT_MODEL_KIND`, `CUTOUT_MODEL_SIZE` | A cut-out model file on the server (else fal.ai) |
@@ -178,8 +200,9 @@ cd backend
 DESIGN_CHROME_PATH=/usr/bin/google-chrome DESIGN_PHOTOS=<folder> npx tsx src/scripts/designSelfTest.ts
 ```
 
-Draws sample scenes (full-bleed photo with a fade, a slanted split over painted art, people
-breaking out of an arch, a circle frame) in every shape into `/tmp/design-out`, and checks the
-checks themselves, logo versions, uploaded fonts, the plain poster without AI, cleaning what the
-reader writes, repairs, edits, photo placement and matching, organic tracing and the image-model
-routing. No AI calls. `DESIGN_ONLY=breakout` and `DESIGN_FORMATS=portrait` narrow it.
+Draws sample scenes (full-bleed photo with a fade, a slanted split over painted art, people breaking
+out of an arch, a circle frame) into `/tmp/design-out`, and tests every pure step of the live path
+with nothing spent: the design ask that goes to Seedream, the sizes Seedream will accept, measured
+type becoming a scene, measured colours snapping to the brand, the brand-type match, the copywriter's
+ask, the checks themselves, logo versions, uploaded fonts, repairs, edits, and the plain poster built
+without AI. No AI calls. `DESIGN_ONLY=breakout` and `DESIGN_FORMATS=square` narrow it.

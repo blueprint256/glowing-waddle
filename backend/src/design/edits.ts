@@ -1,6 +1,5 @@
-import type { DesignDoc, DesignText, TextField } from './types';
-import { isFormatId } from './formats';
-import { cleanCopy, coverFrame, placeFromCrop, type Box, type ColorRole, type FrameShape, type PhotoLayer, type Scene, type SceneDoc, type SceneLayer, type TextLayer, type TextRole } from './scene';
+import type { DesignText, TextField } from './types';
+import { cleanCopy, coverFrame, type Box, type ColorRole, type PhotoLayer, type Scene, type SceneDoc, type SceneLayer, type TextLayer, type TextRole } from './scene';
 
 /**
  * Changes to a finished poster (a scene). Words typed on the poster and the app's one-tap buttons
@@ -16,20 +15,12 @@ export type EditOp =
   | { op: 'set_badge'; badge: { top?: string; main: string; bottom?: string } | null }
   | { op: 'headline_size'; scale: number }
   | { op: 'swap_colours' }
-  | { op: 'change_format'; format: string }
   | { op: 'remove_sponsor'; name: string }
-  | { op: 'photo_zoom'; layer?: string; scale: number }
-  | { op: 'photo_move'; layer?: string; dx: number; dy: number }
-  | { op: 'photo_fade'; layer?: string; side: 'left' | 'right' | 'top' | 'bottom' | 'edges' | 'none'; size?: number }
-  | { op: 'photo_tint'; layer?: string; color: ColorRole | 'none'; amount?: number; mode?: 'tint' | 'duotone' | 'darken' }
-  | { op: 'photo_shape'; layer?: string; shape: FrameShape }
-  | { op: 'photo_breakout'; layer?: string; on: boolean; subject?: string }
-  | { op: 'swap_photo'; layer?: string; url: string }
   | { op: 'move_layer'; id: string; x?: number; y?: number; w?: number; h?: number }
   | { op: 'set_color'; id: string; color?: ColorRole | 'auto'; panel?: ColorRole | 'none' }
   | { op: 'set_backdrop'; kind: 'color' | 'gradient'; color: ColorRole; to?: ColorRole; angle?: number }
   | { op: 'remove_layer'; id: string }
-  | { op: 'new_backdrop'; prompt: string }
+  | { op: 'redesign'; note: string }
   | { op: 'refuse'; reason: string };
 
 const COLORS = ['primary', 'secondary', 'accent', 'ink', 'paper'];
@@ -50,36 +41,25 @@ export const EDIT_TOOL = {
           properties: {
             op: {
               type: 'string',
-              enum: ['set_text', 'remove_text', 'set_details', 'set_badge', 'headline_size', 'swap_colours', 'change_format', 'remove_sponsor', 'photo_zoom', 'photo_move', 'photo_fade', 'photo_tint', 'photo_shape', 'photo_breakout', 'move_layer', 'set_color', 'set_backdrop', 'remove_layer', 'new_backdrop', 'refuse']
+              enum: ['set_text', 'remove_text', 'set_details', 'set_badge', 'headline_size', 'swap_colours', 'remove_sponsor', 'move_layer', 'set_color', 'set_backdrop', 'remove_layer', 'redesign', 'refuse']
             },
             field: { type: 'string', enum: FIELDS },
             value: { type: 'string' },
             details: { type: 'array', items: { type: 'object', properties: { kind: { type: 'string', enum: ['date', 'time', 'place', 'phone', 'web', 'info'] }, text: { type: 'string' } } } },
             badge: { type: ['object', 'null'], properties: { top: { type: 'string' }, main: { type: 'string' }, bottom: { type: 'string' } } },
             scale: { type: 'number' },
-            format: { type: 'string', enum: ['square', 'portrait', 'story', 'landscape', 'a4', 'a3'] },
             name: { type: 'string' },
-            layer: { type: 'string', description: 'a photo layer id (default: the first photo)' },
             id: { type: 'string', description: 'a layer id' },
-            dx: { type: 'number' },
-            dy: { type: 'number' },
-            side: { type: 'string', enum: ['left', 'right', 'top', 'bottom', 'edges', 'none'] },
-            size: { type: 'number' },
             color: { type: 'string', enum: [...COLORS, 'auto', 'none'] },
             to: { type: 'string', enum: COLORS },
             angle: { type: 'number' },
-            amount: { type: 'number' },
-            mode: { type: 'string', enum: ['tint', 'duotone', 'darken'] },
-            shape: { type: 'string', enum: ['rect', 'rounded', 'circle', 'arch', 'slant-left', 'slant-right', 'blob'] },
-            on: { type: 'boolean' },
-            subject: { type: 'string' },
             kind: { type: 'string', enum: ['color', 'gradient'] },
             panel: { type: 'string', enum: [...COLORS, 'none'] },
             x: { type: 'number' },
             y: { type: 'number' },
             w: { type: 'number' },
             h: { type: 'number' },
-            prompt: { type: 'string' },
+            note: { type: 'string', description: 'what to do differently in a redesign, in one or two lines' },
             reason: { type: 'string' }
           }
         }
@@ -89,7 +69,7 @@ export const EDIT_TOOL = {
   }
 };
 
-export const EDIT_SYSTEM = `You change a finished poster for a person who describes the change in words. The poster is a scene of layers (shown as JSON, back to front) drawn by code; you answer only with operations, using the submit_changes tool. Positions are % of the poster's width (x, w) and height (y, h).
+export const EDIT_SYSTEM = `You change a finished poster for a person who describes the change in words. The poster was designed by an image model and then measured line by line, so its photography, colour fields and graphic shapes all live in one background picture: there are no photo layers to move or crop. On top of that picture sit the text layers, the logo and the partner strip, drawn by code. You answer only with operations, using the submit_changes tool. Positions are % of the poster's width (x, w) and height (y, h).
 
 Operations:
 - set_text {field, value} / remove_text {field}: eyebrow, headline, subhead, cta, sponsorsTitle, social, web. Keep facts exactly; never invent dates, numbers or names. \\n for a headline line break.
@@ -97,19 +77,12 @@ Operations:
 - set_badge {badge}: {top, main, bottom} (e.g. SAT / 14 / DEC) or null.
 - headline_size {scale}: "bigger" ≈ 1.15, "smaller" ≈ 0.85.
 - swap_colours: swap the brand's primary and secondary colours.
-- change_format {format}: square, portrait, story, landscape, a4, a3.
 - remove_sponsor {name}
-- photo_zoom {layer, scale}: "closer" ≈ 1.25, "show more" ≈ 0.8.
-- photo_move {layer, dx, dy}: shift what the frame shows, in % of the frame (dx > 0 shows more of the right side, dy > 0 more of the bottom).
-- photo_fade {layer, side, size}: a soft edge (size % of the frame); side "none" removes it.
-- photo_tint {layer, color, amount, mode}: a brand-colour wash; color "none" removes it.
-- photo_shape {layer, shape}: rect, rounded, circle, arch, slant-left, slant-right, blob.
-- photo_breakout {layer, on, subject}: the people stand out over the frame's top edge.
-- move_layer {id, x, y, w, h}: move or resize any layer.
-- set_color {id, color, panel}: a text layer's colour ("auto" = light or dark for what's behind) or panel; a shape's colour.
-- set_backdrop {kind, color, to, angle}: a plain colour or gradient ground instead of the current one.
-- remove_layer {id}: a shape, a text layer other than the headline, or a photo.
-- new_backdrop {prompt}: only when the person wants a different background picture; describe it without words, logos or people.
+- move_layer {id, x, y, w, h}: move or resize a text layer, the logo or the partner strip.
+- set_color {id, color, panel}: a text layer's colour ("auto" = light or dark for what's behind) or panel.
+- set_backdrop {kind, color, to, angle}: replace the designed background with a plain colour or gradient. This throws the design away, so use it only when the person asks for a plain background.
+- remove_layer {id}: a text layer other than the headline, or the partner strip.
+- redesign {note}: anything about the design itself — the composition, the photography, the mood, "make it warmer", "try something different". The poster is drawn again from the brief with your note added. Use this rather than nudging layers around, and keep the note to what the person asked for.
 - refuse {reason}: when the request breaks a HARD brand rule (recolouring or stretching a logo…). Say what's allowed instead.
 
 Colours are only the brand's (primary, secondary, accent, ink, paper). Logos are real files placed by code. Make the smallest set of operations that does what was asked.`;
@@ -132,12 +105,8 @@ export function editPrompt(doc: SceneDoc, request: string, hardRules: string[]):
 export interface EditResult {
   doc: SceneDoc;
   changed: string[];
-  /** A new backdrop picture was asked for (the caller makes it, then draws). */
-  backdropPrompt?: string;
-  /** Cut-outs to make (photo layer ids) before drawing. */
-  needCutouts?: string[];
-  /** A photo to swap in (the caller loads it, then draws). */
-  swap?: { layer: string; url: string };
+  /** The person asked for a different design: the poster is drawn again, with this note added. */
+  redesign?: string;
   refused?: string;
 }
 
@@ -166,18 +135,6 @@ function ensureTextLayer(scene: Scene, role: TextRole): void {
   };
   const firstFront = scene.layers.findIndex((l) => l.type !== 'shape' && l.type !== 'photo');
   scene.layers.splice(firstFront < 0 ? scene.layers.length : firstFront, 0, layer);
-}
-
-function photoLayer(scene: Scene, id?: string): PhotoLayer | undefined {
-  const photos = scene.layers.filter((l): l is PhotoLayer => l.type === 'photo');
-  return (id && photos.find((p) => p.id === id)) || photos[0];
-}
-
-function ensurePlace(scene: Scene, l: PhotoLayer, doc: DesignDoc): Box | null {
-  const p = doc.photos[l.photo];
-  if (!p) return null;
-  if (!l.place) l.place = placeFromCrop(l.frame, scene.aspect, p, l.crop);
-  return l.place;
 }
 
 /** Applies operations to a copy of the poster; unknown or invalid operations are skipped. */
@@ -249,84 +206,11 @@ export function applyEdits(doc: SceneDoc, ops: EditOp[]): EditResult {
         next.tweaks.colorSwap = !next.tweaks.colorSwap;
         changed.push('colours');
         break;
-      case 'change_format':
-        if (isFormatId(op.format) && op.format !== next.format) {
-          next.format = op.format;
-          changed.push('format');
-        }
-        break;
       case 'remove_sponsor': {
         const name = String(op.name || '').toLowerCase();
         const before = next.sponsors.length;
         next.sponsors = next.sponsors.filter((s) => !name || !s.name.toLowerCase().includes(name));
         if (next.sponsors.length !== before) changed.push('partners');
-        break;
-      }
-      case 'photo_zoom': {
-        const l = photoLayer(scene, op.layer);
-        const s = Number(op.scale);
-        const place = l && ensurePlace(scene, l, next);
-        if (!l || !place || !Number.isFinite(s) || s <= 0) break;
-        const k = clamp(s, 0.4, 2.5);
-        const cx = place.x + place.w / 2;
-        const cy = place.y + place.h / 2;
-        const p = next.photos[l.photo];
-        l.place = coverFrame({ x: cx - (place.w * k) / 2, y: cy - (place.h * k) / 2, w: place.w * k, h: place.h * k }, l.frame, scene.aspect, p.width / p.height);
-        l.crop = undefined;
-        changed.push('photo zoom');
-        break;
-      }
-      case 'photo_move': {
-        const l = photoLayer(scene, op.layer);
-        const place = l && ensurePlace(scene, l, next);
-        const dx = Number(op.dx) || 0;
-        const dy = Number(op.dy) || 0;
-        if (!l || !place || (!dx && !dy)) break;
-        const p = next.photos[l.photo];
-        l.place = coverFrame({ ...place, x: place.x - (dx / 100) * l.frame.w, y: place.y - (dy / 100) * l.frame.h }, l.frame, scene.aspect, p.width / p.height);
-        l.crop = undefined;
-        changed.push('photo position');
-        break;
-      }
-      case 'photo_fade': {
-        const l = photoLayer(scene, op.layer);
-        if (!l) break;
-        l.fade = op.side === 'none' || !op.side ? undefined : { side: op.side, size: clamp(Number(op.size) || 25, 5, 70) };
-        changed.push('photo fade');
-        break;
-      }
-      case 'photo_tint': {
-        const l = photoLayer(scene, op.layer);
-        if (!l) break;
-        l.tint = op.color === 'none' || !COLORS.includes(op.color) ? undefined : { color: op.color, amount: clamp(Number(op.amount) || 0.35, 0.05, 0.9), mode: ['tint', 'duotone', 'darken'].includes(op.mode) ? op.mode : 'tint' };
-        changed.push('photo colour');
-        break;
-      }
-      case 'photo_shape': {
-        const l = photoLayer(scene, op.layer);
-        if (!l || !['rect', 'rounded', 'circle', 'arch', 'slant-left', 'slant-right', 'blob'].includes(op.shape)) break;
-        l.shape = op.shape;
-        l.mask = undefined;
-        if (op.shape === 'rounded' && !l.radius) l.radius = 6;
-        changed.push('photo shape');
-        break;
-      }
-      case 'photo_breakout': {
-        const l = photoLayer(scene, op.layer);
-        if (!l) break;
-        l.breakout = op.on ? 'top' : null;
-        if (op.on) {
-          if (typeof op.subject === 'string' && op.subject.trim()) l.subject = op.subject.trim().slice(0, 120);
-          result.needCutouts = [...(result.needCutouts || []), l.id];
-        }
-        changed.push('people over the frame');
-        break;
-      }
-      case 'swap_photo': {
-        const l = photoLayer(scene, op.layer);
-        if (!l || typeof op.url !== 'string' || !op.url) break;
-        result.swap = { layer: l.id, url: op.url };
-        changed.push('photo');
         break;
       }
       case 'move_layer': {
@@ -376,11 +260,11 @@ export function applyEdits(doc: SceneDoc, ops: EditOp[]): EditResult {
         changed.push(`${l.type} removed`);
         break;
       }
-      case 'new_backdrop':
-        if (typeof op.prompt === 'string' && op.prompt.trim()) {
-          result.backdropPrompt = op.prompt.trim().slice(0, 1500);
-          changed.push('background picture');
-        }
+      case 'redesign':
+        // The design itself is the image model's work, so changing it means drawing it again rather
+        // than pushing the pieces of a finished composition around.
+        result.redesign = typeof op.note === 'string' ? op.note.trim().slice(0, 600) : '';
+        changed.push('the design');
         break;
       case 'refuse':
         result.refused = typeof op.reason === 'string' ? op.reason.slice(0, 300) : 'That would break a brand rule.';

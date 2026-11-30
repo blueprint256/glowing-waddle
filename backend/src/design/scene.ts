@@ -88,6 +88,16 @@ export interface TextLayer {
   lines?: number;
   /** The colour for a phrase the words mark with *stars* (a headline's second colour). */
   emphasis?: ColorRole;
+  /**
+   * The size this line was measured at, in hundredths of the poster's short side (design/poster.ts).
+   * The renderer takes it as the ceiling: the words are set at this size and come down from it only
+   * where the brand's own typeface needs more room than the one that was measured.
+   */
+  size?: number;
+  /** Line spacing as a multiple of the font size, as measured. */
+  lineHeight?: number;
+  /** Turned by this many degrees, as measured. */
+  angle?: number;
 }
 
 export interface LogoLayer {
@@ -123,317 +133,10 @@ export interface Scene {
   /** How the poster improves on the concept (for the record and the review). */
   improvements?: string;
 }
-
-// ------------------------------------------------------------------------------------- the concept
-
-/** Image sizes the concept and art are made at, by poster shape. */
-export const CONCEPT_SIZE: Record<string, string> = {
-  portrait: '1024x1536',
-  story: '1024x1536',
-  a4: '1024x1536',
-  a3: '1024x1536',
-  square: '1024x1024',
-  landscape: '1536x1024'
-};
+// ---------------------------------------------------------------------------------- poster shapes
 
 /** Width / height of each poster shape (matches design/formats.ts). */
 export const POSTER_ASPECT: Record<string, number> = { square: 1, portrait: 0.8, story: 0.5625, landscape: 1.5, a4: 0.707, a3: 0.707 };
-
-const SHAPE_WORDS: Record<string, string> = {
-  portrait: 'a portrait social media poster (4:5)',
-  story: 'a tall phone story poster (9:16)',
-  square: 'a square social media poster',
-  landscape: 'a landscape banner (3:2)',
-  a4: 'an A4 portrait flyer',
-  a3: 'an A3 portrait poster'
-};
-
-export interface ConceptAsk {
-  brief: string;
-  brandName: string;
-  sector?: string;
-  colors: Record<ColorRole, string>;
-  mood?: string;
-  format: FormatId;
-  words: { headline: boolean; details: number; cta: boolean; subhead: boolean };
-  partners: number;
-  otherLogos: number;
-  /** How many real photos are attached to the request (the model designs with them). */
-  photos: number;
-  direction: string;
-}
-
-/** One direction per option, so the options differ. With photos, every direction uses them. */
-/**
- * Where a poster's look comes from. Nothing here is a template: an art director (a quick Claude
- * call, `artDirections`) writes a fresh direction for every option, seeded with a random draw from
- * these vocabularies so that no two runs start from the same idea — and so the image model doesn't
- * fall back on its own house style. Each list holds only choices a designer would actually make,
- * which is what keeps the randomness professional. The draw is a starting point: the art director
- * drops anything that doesn't suit the subject.
- */
-export const DESIGN_VOCAB: Record<string, string[]> = {
-  composition: [
-    'the photograph full-bleed with a graphic overlay system',
-    'a hard split, photograph against flat colour',
-    'a band of photograph across the middle, colour above and below',
-    'a strict grid of fields, the photograph in one of them',
-    'the photograph cut into one bold shape on flat colour',
-    'type dominant, the photograph small and placed like a stamp',
-    'overlapping layers: colour block, photograph, type crossing both',
-    'the photograph behind a large window shape cut out of a colour field',
-    'a corner-to-corner diagonal division',
-    'a wide margin frame with everything inset'
-  ],
-  photoShape: ['a hard rectangle', 'a wide arch', 'a circle', 'a tall ellipse', 'one slanted edge', 'a soft organic shape', 'a rectangle with a thick border', 'a shape that follows the people'],
-  photoPlace: ['anchored to the top edge', 'anchored to the bottom edge', 'running off the left edge', 'running off the right edge', 'centred with air around it', 'filling one corner', 'bleeding off two edges'],
-  colour: ['the primary colour dominant', 'the secondary colour dominant', 'the accent colour used large and boldly', 'a deep dark ground', 'a light paper ground with colour as accents', 'two brand colours split across the poster'],
-  type: ['an enormous headline filling its width', 'a headline stacked in tight lines', 'a medium headline with generous air', 'one huge word with the rest small', 'the headline set across two colours'],
-  accent: ['a thick rule', 'a date badge', 'an arrow', 'a repeated small pattern', 'an outlined shape', 'a large number', 'a tag or sticker shape', 'no extra ornament at all'],
-  mood: ['cinematic', 'editorial', 'celebratory', 'urgent and direct', 'calm and dignified', 'civic and formal', 'warm and human', 'bold and loud']
-};
-
-export type DesignSeed = Record<string, string>;
-
-/** One random draw: the starting point for a poster's look. */
-export function designSeed(rand: () => number = Math.random, photos = true): DesignSeed {
-  const pick = (k: string) => DESIGN_VOCAB[k][Math.floor(rand() * DESIGN_VOCAB[k].length)];
-  const seed: DesignSeed = { composition: pick('composition'), colour: pick('colour'), type: pick('type'), accent: pick('accent'), mood: pick('mood') };
-  if (photos) {
-    seed.photoShape = pick('photoShape');
-    seed.photoPlace = pick('photoPlace');
-  }
-  return seed;
-}
-
-export const seedText = (seed: DesignSeed): string => Object.entries(seed).map(([k, v]) => `${k}: ${v}`).join('; ');
-
-/** A direction written from the draw alone, when there's no Claude key to write a better one. */
-export function directionFromSeed(seed: DesignSeed, photos: boolean): string {
-  const parts = [
-    `Layout: ${seed.composition}`,
-    photos && seed.photoShape ? `the photograph cut as ${seed.photoShape}, ${seed.photoPlace}` : 'graphic shapes and an illustrated element instead of photography',
-    `${seed.colour}`,
-    `${seed.type}`,
-    seed.accent === 'no extra ornament at all' ? 'no extra ornament' : `one graphic accent: ${seed.accent}`,
-    `Mood: ${seed.mood}.`
-  ].filter(Boolean);
-  return parts.join('. ');
-}
-
-export const ART_DIRECTOR_SYSTEM = `You are the creative director of a design studio. For one poster you write the art direction each designer will work to: what the poster looks like, in a few sentences they can design from.
-
-You are given a random starting draw from the studio's design vocabulary. Treat it as a provocation, not an order: keep what suits this subject, drop or swap anything that fights it (nothing loud for a memorial, nothing playful for a formal civic notice), and add whatever the draw doesn't mention. Two posters must never come out alike, so push away from the obvious solution for this kind of subject.
-
-Each direction must describe: the composition (where the big areas are and how they divide the poster), how the photograph is used (its shape, crop and place, how type and colour blocks meet it) or what stands in for photography, how the brand colours are used, the type treatment, and one graphic idea that holds it together. Be concrete about placement and scale. Never mention specific words, dates or logos: the engine places the real ones. Never ask for a template look (corner swooshes, wavy stripes, lens flares, drop shadows everywhere).
-
-When you are asked for several directions they must differ in kind, not in detail: a different composition, a different role for the photograph and a different mood each. Four to six sentences each.`;
-
-export const ART_DIRECTOR_TOOL = {
-  name: 'write_directions',
-  description: 'The art direction for each poster option.',
-  schema: {
-    type: 'object',
-    required: ['directions'],
-    properties: {
-      directions: {
-        type: 'array',
-        items: {
-          type: 'object',
-          required: ['name', 'direction'],
-          properties: {
-            name: { type: 'string', description: 'A few words naming the idea, for the person choosing (e.g. "Arch of hands, type over colour").' },
-            direction: { type: 'string', description: 'The art direction, four to six sentences.' }
-          }
-        }
-      }
-    }
-  }
-};
-
-export function artDirectorPrompt(o: { brief: string; brand: string; sector?: string; tone?: string; format: FormatId; photos: { width: number; height: number; note?: string }[]; count: number; seeds: DesignSeed[] }): string {
-  const shape = SHAPE_WORDS[o.format] || 'a social media poster';
-  const photos = o.photos.length
-    ? `${o.photos.length} real photograph${o.photos.length > 1 ? 's' : ''} to design with (shown after this${o.photos.map((p) => `; ${p.width}×${p.height}${p.note ? `, ${p.note}` : ''}`).join('')}). The people in them must stay recognisable and uncut.`
-    : 'No photograph: the poster is graphic or illustrated.';
-  return [
-    `Poster: ${shape}.`,
-    `What it's about:\n${o.brief.slice(0, 1200)}`,
-    o.brand,
-    o.sector || o.tone ? `The organisation: ${[o.sector, o.tone].filter(Boolean).join('; ')}.` : '',
-    photos,
-    `Write ${o.count} art direction${o.count > 1 ? 's' : ''}, clearly different from each other.`,
-    `Random draw${o.count > 1 ? 's' : ''} from the studio vocabulary to work from:\n${o.seeds.map((s, i) => `${o.count > 1 ? `${i + 1}. ` : ''}${seedText(s)}`).join('\n')}`
-  ]
-    .filter(Boolean)
-    .join('\n\n');
-}
-
-/** The poster may be a little wider or taller than the picture drawn: keep what matters off the trimmed edges. */
-function trimNote(format: FormatId): string {
-  const [w, h] = (CONCEPT_SIZE[format] || '1024x1536').split('x').map(Number);
-  const poster = POSTER_ASPECT[format] || w / h;
-  const art = w / h;
-  if (Math.abs(poster - art) < 0.02) return '';
-  return art < poster
-    ? `The top and bottom ${Math.round(((1 - art / poster) / 2) * 100)}% of the picture will be trimmed: keep every text area, logo and face out of them (background only there).`
-    : `The left and right ${Math.round(((1 - poster / art) / 2) * 100)}% of the picture will be trimmed: keep every text area, logo and face out of them (background only there).`;
-}
-
-/** The words for the image model: what the poster is for, the brand, and the spaces to leave. */
-export function conceptPrompt(a: ConceptAsk): string {
-  const brief = a.brief.replace(/\n+\s*(Poster facts|Picture):[\s\S]*$/i, '').trim() || a.brief.trim();
-  const spaces: string[] = [`the main logo of ${a.brandName || 'the organisation'} (a plain placeholder box, top or bottom)`];
-  if (a.otherLogos) spaces.push(`${a.otherLogos} more small logo placeholder${a.otherLogos > 1 ? 's' : ''} beside it`);
-  if (a.partners) spaces.push(`a tidy strip of ${a.partners} partner logo placeholders (plain light rounded boxes, equal size) along one edge`);
-  const text = [
-    a.words.headline ? 'a short, large headline (placeholder words are fine)' : '',
-    a.words.subhead ? 'one short supporting line' : '',
-    a.words.details ? `${a.words.details} short detail line${a.words.details > 1 ? 's' : ''} (date, time, place)` : '',
-    a.words.cta ? 'a call-to-action button' : ''
-  ].filter(Boolean);
-  const photos = a.photos
-    ? [
-        `The ${a.photos > 1 ? `${a.photos} attached photographs are` : 'attached photograph is'} the real photography for this poster. Design with ${a.photos > 1 ? 'them' : 'it'} like a professional designer: crop and scale freely, cut ${a.photos > 1 ? 'them' : 'it'} into a shape, let people overlap a frame's edge, fade into a colour field, run panels beside or across parts with no faces.`,
-        `The photograph is one element of a designed poster, not the poster itself. Build a real graphic system around it in the brand colours — flat colour blocks, a bold angle or arch, a rule, a badge — so it would still look designed with the photograph taken away.`,
-        `Keep each photograph's content as it is: the same people, faces, poses and scene. Never add, remove or replace people, and never change a face. Show each photograph once, as one piece. The photograph needn't be sharp or finished — its shape, crop and place in the composition are what matter.`
-      ].join(' ')
-    : 'There is no photograph: no people.';
-  return [
-    `Design ${SHAPE_WORDS[a.format] || 'a social media poster'} for ${a.brandName || 'an organisation'}${a.sector ? ` (${a.sector})` : ''}.`,
-    `What it's about: ${brief.slice(0, 900)}`,
-    `Colours: the brand palette ${(['primary', 'secondary', 'accent'] as ColorRole[]).map((r) => a.colors[r]).join(', ')}, with ${a.colors.paper} and ${a.colors.ink} for light and dark.${a.mood ? ` Mood: ${a.mood}.` : ''}`,
-    `Direction: ${a.direction}`,
-    photos,
-    `Text it will carry: ${text.join(', ')}.`,
-    `Leave room for: ${spaces.join('; ')}.`,
-    trimNote(a.format),
-    'Avoid template clichés: no corner swooshes, no wavy stripes along the bottom, no lens flares.',
-    a.photos
-      ? 'Avoid the lazy default above all: a plain rectangle of photograph beside a plain rectangle of colour, words stacked in the middle of it, no other graphic element and a large empty area left over. That is not a design.'
-      : '',
-    'Make it a finished, professional poster: strong composition, clear hierarchy, generous margins. Keep every text and logo area on a calm, simple part of the design. No other brands, no watermark, no mock-up frame or border.'
-  ]
-    .filter(Boolean)
-    .join('\n');
-}
-
-/** The backdrop: the concept with its words, logos and photographs removed (only when it has art worth keeping). */
-export const BACKDROP_PROMPT =
-  'Remove from this poster every word, letter, number, logo, logo placeholder, badge and button, and every photograph together with the people in it. Fill each of those areas with what would naturally continue behind it: the same colour field, gradient, texture, pattern or panel. Keep every illustration, shape, colour area, texture and the lighting exactly as they are. No text of any kind, no people.';
-
-// -------------------------------------------------------------------------------------- the reader
-
-export const SCENE_READER_SYSTEM = `You are a senior designer turning a poster concept into a precise, brand-perfect layered poster. The concept picture was made by an image model (its words and logos are placeholders; its photographs are redrawn from the real ones). You write a scene: layers the engine draws with the real words, logo files, partner logos and the real photos' own pixels.
-
-Layers, back to front (later layers sit on top):
-- backdrop: "art" only if the concept has imagery worth keeping behind everything (illustration, texture, scenery, a complex gradient); the engine then keeps the concept's picture with words, logos and photos removed. If the background is flat colour or a simple two-colour gradient, use "color" or "gradient" (crisp, free, editable) and draw its colour blocks as shape layers.
-- shape: colour blocks, bands, circles, pills, slanted panels, arches. With a "color"/"gradient" backdrop draw every colour block of the concept as shapes. With "art", only add shapes that must sit in front of a photo (a band across it) or behind words.
-- photo: where a real photo shows. frame = the area it fills; shape = rect, rounded, circle, arch, slant-left/slant-right (one slanted side), blob (soft organic), or organic (an irregular cut-out shape the others can't describe); crop = which part of the REAL photo shows in the frame (x, y = its top-left, w = its width, as shares 0–1 of the real photo; look at the real photo given after the concept); fade = soft edges: every side where the photo melts into the colour or art behind it (sides; size in % of the frame) — look closely, a photo often fades on two sides; tint = a brand-colour wash (tint, duotone or darken; amount 0–1); breakout "top" when the concept's people rise above the frame's top edge (heads over a band or panel), "all" when they overlap every edge; subject = a few words for who matters in the photo ("the woman holding the baby"), always: the engine keeps them uncut. A full-bleed photo is a rect frame covering the whole poster (0,0,100,100).
-- text: role eyebrow, headline, subhead, details, cta, badge or contact.
-- logo: the main logo (always one, at least 6% of the poster's shorter side high, on a calm area).
-- partners: one strip for all partner logos in one row (only if partners are given), 8–14% high.
-
-Read the concept's intent and improve on it:
-- Keep its composition and its photo treatment (crop, shape, fades, overlaps): that is the design.
-- Judge it as a designer, though: the concept is a sketch, not a master. If its layout is weak — a plain split of photo and colour with no graphic structure, words adrift in an empty field, a large dead area, a timid headline — lift it. Add at most two simple graphic elements in the brand colours (a flat colour block, a bold angled or arched shape, a thick rule, a badge behind a date), tighten everything to a clean grid, and make the headline as large as the space allows. Never leave a quarter of the poster empty.
-- Improve: align to clean edges and a consistent margin (at least 5% from every side for words and logos), make the hierarchy obvious, give words room, keep them off faces and busy areas (add a panel or a fade when needed), keep logos away from clutter.
-- Colours only from the brand (primary, secondary, accent, ink, paper). "auto" picks light or dark text for what's behind; prefer it over imagery. Fonts: display for headlines, eyebrows, details, buttons; text only for a longer supporting sentence; accent for a word or two at most.
-- Positions are percentages of the concept picture (x, w of its width; y, h of its height). Boxes for words and logos must not overlap each other. A headline box is usually 12–30% of the height; details 3.5–5% per line; the call to action a clear button.
-- A headline reads better in two colours: mark one word or short phrase of it with *stars* ("Healthy mothers, *brighter futures*") and set that text layer's "emphasis" to the brand colour it should take. Use it on the headline, rarely elsewhere, never on more than half the words.
-- Words: the real copy from the brief only. Facts exactly as given; never invent dates, places, names, numbers or prices. Headline at most about 8 words. Only fields with something true to say.
-- Dates: today's date is given. If a weekday doesn't match its date, or a date has passed, leave the weekday out and say so in "message". Don't correct silently.
-- Every real photo the concept shows gets a photo layer; never invent a photo that isn't given.`;
-
-const TEXT_ROLES: TextRole[] = ['eyebrow', 'headline', 'subhead', 'details', 'cta', 'badge', 'contact'];
-const COLORS: ColorRole[] = ['primary', 'secondary', 'accent', 'ink', 'paper'];
-const FRAMES: FrameShape[] = ['rect', 'rounded', 'circle', 'arch', 'slant-left', 'slant-right', 'blob', 'organic'];
-const SHAPES: ShapeLayer['shape'][] = ['rect', 'rounded', 'circle', 'pill', 'slant-left', 'slant-right', 'arch'];
-
-export const SCENE_TOOL = {
-  name: 'write_scene',
-  description: 'The poster as layers (back to front) and its real words.',
-  schema: {
-    type: 'object',
-    required: ['backdrop', 'layers', 'copy'],
-    properties: {
-      backdrop: {
-        type: 'object',
-        required: ['kind'],
-        properties: {
-          kind: { type: 'string', enum: ['art', 'color', 'gradient'] },
-          color: { type: 'string', enum: COLORS, description: 'color: the ground; gradient: where it starts' },
-          to: { type: 'string', enum: COLORS, description: 'gradient: where it ends' },
-          angle: { type: 'number', description: 'gradient direction in degrees (180 = top to bottom)' }
-        }
-      },
-      layers: {
-        type: 'array',
-        items: {
-          type: 'object',
-          required: ['type', 'x', 'y', 'w', 'h'],
-          properties: {
-            type: { type: 'string', enum: ['shape', 'photo', 'text', 'logo', 'partners'] },
-            role: { type: 'string', enum: TEXT_ROLES, description: 'text only' },
-            x: { type: 'number' },
-            y: { type: 'number' },
-            w: { type: 'number' },
-            h: { type: 'number' },
-            shape: { type: 'string', enum: [...new Set([...FRAMES, ...SHAPES])] },
-            radius: { type: 'number', description: 'corner rounding, % of the shorter side (50 = pill)' },
-            angle: { type: 'number', description: 'shape: rotation in degrees' },
-            color: { type: 'string', enum: [...COLORS, 'auto'] },
-            opacity: { type: 'number' },
-            align: { type: 'string', enum: ['left', 'center', 'right'] },
-            panel: { type: 'string', enum: [...COLORS, 'none'] },
-            panelOpacity: { type: 'number' },
-            upper: { type: 'boolean' },
-            weight: { type: 'string', enum: ['regular', 'bold', 'black'] },
-            font: { type: 'string', enum: ['display', 'text', 'accent'] },
-            lines: { type: 'integer' },
-            emphasis: { type: 'string', enum: COLORS, description: 'text: the colour for the phrase marked with *stars* in the words' },
-            photo: { type: 'integer', description: 'photo: which real photo (1 = the first)' },
-            crop: { type: 'object', properties: { x: { type: 'number' }, y: { type: 'number' }, w: { type: 'number' } } },
-            fade: {
-              type: 'object',
-              description: 'soft edges: every side where the photo melts into what is behind it',
-              properties: { sides: { type: 'array', items: { type: 'string', enum: ['left', 'right', 'top', 'bottom', 'edges'] } }, size: { type: 'number' } }
-            },
-            tint: { type: 'object', properties: { color: { type: 'string', enum: COLORS }, amount: { type: 'number' }, mode: { type: 'string', enum: ['tint', 'duotone', 'darken'] } } },
-            breakout: { type: 'string', enum: ['top', 'all', 'none'] },
-            subject: { type: 'string' },
-            border: { type: 'object', properties: { color: { type: 'string', enum: COLORS }, width: { type: 'number' } } }
-          }
-        }
-      },
-      copy: {
-        type: 'object',
-        properties: {
-          eyebrow: { type: 'string' },
-          headline: { type: 'string' },
-          subhead: { type: 'string' },
-          details: { type: 'array', items: { type: 'object', required: ['kind', 'text'], properties: { kind: { type: 'string', enum: ['date', 'time', 'place', 'phone', 'web', 'info'] }, text: { type: 'string' } } } },
-          cta: { type: 'string' },
-          badge: { type: 'object', properties: { top: { type: 'string' }, main: { type: 'string' }, bottom: { type: 'string' } } },
-          sponsorsTitle: { type: 'string' }
-        }
-      },
-      improvements: { type: 'string' },
-      message: { type: 'string', description: 'A short note to the person about anything to check. Empty if nothing.' }
-    }
-  }
-};
-
-export function sceneReaderPrompt(o: { brief: string; brand: string; partners: string[]; otherLogos: number; photos: number; format: FormatId; today?: Date }): string {
-  const today = (o.today || new Date()).toLocaleDateString('en-GB', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric', timeZone: 'UTC' });
-  return [
-    `Today is ${today}. Poster shape: ${o.format}.`,
-    `Brief:\n${o.brief.slice(0, 2500)}`,
-    o.brand,
-    `Real content: the main logo${o.otherLogos ? ` and ${o.otherLogos} other logo${o.otherLogos > 1 ? 's' : ''}` : ''}; ${o.partners.length ? `${o.partners.length} partner logos (${o.partners.join(', ')})` : 'no partners'}; ${o.photos ? `${o.photos} real photo${o.photos > 1 ? 's' : ''} (shown after the concept, in order)` : 'no real photo'}.`,
-    'The first picture is the concept. Write the scene.'
-  ].join('\n\n');
-}
 
 // ------------------------------------------------------------------------------------- cleaning up
 
@@ -481,107 +184,6 @@ export function cleanCopy(c: any): DesignText {
   }
   if (c?.badge && typeof c.badge === 'object' && str(c.badge.main, 12)) copy.badge = { top: str(c.badge.top, 12), main: str(c.badge.main, 12)!, bottom: str(c.badge.bottom, 12) };
   return copy;
-}
-
-/**
- * Cleans what the reader wrote: known layer types, boxes on the canvas, one logo, one partner
- * strip (only with partners), photos only for photos that exist, text only where there are words.
- */
-export function cleanScene(raw: any, opts: { partners: number; photos: number; aspect: number }): Scene {
-  const copy = cleanCopy(raw?.copy);
-  const has: Record<TextRole, boolean> = {
-    headline: true,
-    eyebrow: !!copy.eyebrow,
-    subhead: !!copy.subhead,
-    details: !!copy.details?.length,
-    cta: !!copy.cta,
-    badge: !!copy.badge,
-    contact: true
-  };
-  const layers: SceneLayer[] = [];
-  const seenText = new Set<TextRole>();
-  const seenPhoto = new Set<number>();
-  let logo = false;
-  let partners = false;
-  let n = 0;
-  const id = (t: string) => `${t}${++n}`;
-  for (const r of Array.isArray(raw?.layers) ? raw.layers : []) {
-    if (!r || typeof r !== 'object') continue;
-    if (r.type === 'shape') {
-      layers.push({
-        type: 'shape',
-        id: id('s'),
-        box: boxOf(r, true),
-        color: pick(r.color, COLORS, 'primary'),
-        opacity: num(r.opacity, 0.05, 1, 1),
-        shape: pick(r.shape, SHAPES, 'rect'),
-        radius: num(r.radius, 0, 50, 0),
-        angle: num(r.angle, -45, 45, 0)
-      });
-    } else if (r.type === 'photo') {
-      const index = Math.round(num(r.photo, 1, 12, 1)) - 1;
-      if (index >= opts.photos || seenPhoto.has(index)) continue;
-      seenPhoto.add(index);
-      const crop = r.crop && typeof r.crop === 'object' ? { x: num(r.crop.x, 0, 0.95, 0), y: num(r.crop.y, 0, 0.95, 0), w: num(r.crop.w, 0.05, 1, 1) } : undefined;
-      const SIDES = ['left', 'right', 'top', 'bottom', 'edges'] as const;
-      const fadeSides: FadeSide[] =
-        r.fade && typeof r.fade === 'object' ? Array.from(new Set<FadeSide>((Array.isArray(r.fade.sides) ? r.fade.sides : [r.fade.side]).filter((x: any) => SIDES.includes(x)))) : [];
-      const breakout = r.breakout === 'top' || r.breakout === 'all' ? r.breakout : null;
-      layers.push({
-        type: 'photo',
-        id: id('p'),
-        photo: index,
-        frame: boxOf(r, true),
-        shape: pick(r.shape, FRAMES, 'rect'),
-        radius: num(r.radius, 0, 50, 0),
-        crop,
-        fade: fadeSides.length ? { side: fadeSides[0], size: num(r.fade.size, 5, 70, 25), also: fadeSides.length > 1 ? fadeSides.slice(1) : undefined } : undefined,
-        tint: r.tint && typeof r.tint === 'object' && r.tint.color ? { color: pick(r.tint.color, COLORS, 'primary'), amount: num(r.tint.amount, 0, 0.9, 0.35), mode: pick(r.tint.mode, ['tint', 'duotone', 'darken'] as const, 'tint') } : undefined,
-        breakout,
-        subject: str(r.subject, 120),
-        border: r.border && typeof r.border === 'object' && r.border.color ? { color: pick(r.border.color, COLORS, 'paper'), width: num(r.border.width, 0.2, 3, 0.8) } : undefined
-      });
-    } else if (r.type === 'text') {
-      const role = pick(r.role, TEXT_ROLES, 'headline');
-      if (!TEXT_ROLES.includes(r.role) || seenText.has(role) || !has[role]) continue;
-      seenText.add(role);
-      layers.push({
-        type: 'text',
-        id: role,
-        role,
-        box: boxOf(r, false),
-        align: pick(r.align, ['left', 'center', 'right'] as const, 'left'),
-        color: pick(r.color, [...COLORS, 'auto'] as const, 'auto') as ColorRole | 'auto',
-        panel: pick(r.panel, [...COLORS, 'none'] as const, 'none') as ColorRole | 'none',
-        panelOpacity: num(r.panelOpacity, 0, 1, 1),
-        radius: num(r.radius, 0, 50, 0),
-        upper: Boolean(r.upper),
-        weight: pick(r.weight, ['regular', 'bold', 'black'] as const, role === 'headline' ? 'black' : role === 'cta' || role === 'eyebrow' || role === 'details' ? 'bold' : 'regular'),
-        font: pick(r.font, ['display', 'text', 'accent'] as const, role === 'subhead' ? 'text' : 'display'),
-        // A button with a long call to action needs two lines; the reader often asks for one.
-        lines: Math.max(role === 'cta' && (copy.cta || '').length > 18 ? 2 : 1, Math.round(num(r.lines, 1, 8, role === 'headline' ? 3 : role === 'subhead' ? 3 : 2))),
-        emphasis: COLORS.includes(r.emphasis) ? (r.emphasis as ColorRole) : undefined
-      });
-    } else if (r.type === 'logo' && !logo) {
-      logo = true;
-      layers.push({ type: 'logo', id: 'logo', box: boxOf(r, false), align: pick(r.align, ['left', 'center', 'right'] as const, 'left') });
-    } else if (r.type === 'partners' && !partners && opts.partners) {
-      partners = true;
-      layers.push({ type: 'partners', id: 'partners', box: boxOf(r, false), align: pick(r.align, ['left', 'center', 'right'] as const, 'center'), panel: pick(r.panel, [...COLORS, 'none'] as const, 'none') as ColorRole | 'none', radius: num(r.radius, 0, 50, 0) });
-    }
-  }
-  // Never without a headline, the main logo, or the partners that were asked for.
-  if (!seenText.has('headline')) layers.push({ type: 'text', id: 'headline', role: 'headline', box: { x: 6, y: 8, w: 88, h: 22 }, align: 'left', color: 'auto', panel: 'none', weight: 'black', font: 'display', lines: 3 });
-  if (!logo) layers.push({ type: 'logo', id: 'logo', box: { x: 6, y: 4, w: 30, h: 7 }, align: 'left' });
-  if (opts.partners && !partners) layers.push({ type: 'partners', id: 'partners', box: { x: 6, y: 86, w: 88, h: 10 }, align: 'center', panel: 'paper', radius: 8 });
-  // Photos and shapes behind words and logos: whatever order the reader gave, text and logos go last.
-  const back = layers.filter((l) => l.type === 'shape' || l.type === 'photo');
-  const front = layers.filter((l) => l.type !== 'shape' && l.type !== 'photo');
-  const b = raw?.backdrop || {};
-  const kind = pick(b.kind, ['art', 'color', 'gradient'] as const, 'art');
-  const backdrop: Backdrop =
-    kind === 'color' ? { kind, color: pick(b.color, COLORS, 'paper') } : kind === 'gradient' ? { kind, from: pick(b.color, COLORS, 'primary'), to: pick(b.to, COLORS, 'secondary'), angle: num(b.angle, 0, 360, 180) } : { kind: 'art' };
-  return { version: 2, aspect: opts.aspect, backdrop, layers: [...back, ...front], copy, message: str(raw?.message, 300), improvements: str(raw?.improvements, 400) };
 }
 
 // ------------------------------------------------------------------------------------- photo place
@@ -787,7 +389,10 @@ export function sceneTemplate(scene: Scene, id: string, format: FormatId, photos
       const tone = layer.color === 'auto' ? '' : `color: ${colorVar(layer.color)};`;
       const font = `font-family: var(--f-${layer.font || 'text'});`;
       const weight = layer.weight === 'black' ? 'font-weight: 900;' : layer.weight === 'bold' ? 'font-weight: 700;' : 'font-weight: 400;';
-      css.push(`.${c} { ${boxCss(b)} align-items: ${align}; text-align: ${layer.align}; ${pad} ${panel} ${radius} ${tone} ${font} ${weight} ${layer.upper ? 'text-transform: uppercase; letter-spacing: 0.04em;' : ''} }`);
+      // Turned type: the box stops clipping, because a rotated box's upright bounding rectangle
+      // always overhangs its parent's and would read as overflow when nothing is actually cut.
+      const turn = layer.angle ? `transform: rotate(${Math.round(layer.angle * 10) / 10}deg); overflow: visible;` : '';
+      css.push(`.${c} { ${boxCss(b)} align-items: ${align}; text-align: ${layer.align}; ${pad} ${panel} ${radius} ${tone} ${font} ${weight} ${turn} ${layer.upper ? 'text-transform: uppercase; letter-spacing: 0.04em;' : ''} }`);
       // A phrase the words mark with *stars*: the design's second colour, never italic.
       if (layer.emphasis) css.push(`.${c} em { font-style: normal; color: ${colorVar(layer.emphasis)}; }`);
       const toneAttr = layer.color === 'auto' ? ` data-tone="auto" data-key="${layer.role}"` : '';
@@ -795,7 +400,12 @@ export function sceneTemplate(scene: Scene, id: string, format: FormatId, photos
       const personOk = layer.role === 'headline' && breakoutsLater(scene, layer) ? ' data-person-ok="0.25"' : '';
       const tr = TEXT_ROLE[layer.role];
       if (tr) {
-        parts.push(`<div class="sc-r ${c}" data-fit-box${personOk}><${tr.tag} data-field="${tr.field}" data-fit data-min="${tr.min}" data-max="${tr.max}" data-lines="${layer.lines || 2}" data-fit-order="${tr.order}"${toneAttr} style="line-height:${layer.role === 'headline' ? 1.02 : 1.25}"></${tr.tag}></div>`);
+        // A measured size is the ceiling, and the floor comes down with it so a longer word in the
+        // brand's own face can still be set rather than failing its box.
+        const max = layer.size ? Math.max(tr.min * 0.8, Math.min(26, layer.size)) : tr.max;
+        const min = layer.size ? Math.min(tr.min, max * 0.55) : tr.min;
+        const lh = layer.lineHeight && layer.lineHeight > 0.7 && layer.lineHeight < 3 ? layer.lineHeight : layer.role === 'headline' ? 1.02 : 1.25;
+        parts.push(`<div class="sc-r ${c}" data-fit-box${personOk}><${tr.tag} data-field="${tr.field}" data-fit data-min="${min.toFixed(2)}" data-max="${max.toFixed(2)}" data-lines="${layer.lines || 2}" data-fit-order="${tr.order}"${toneAttr} style="line-height:${lh}"></${tr.tag}></div>`);
       } else if (layer.role === 'details') {
         parts.push(`<div class="sc-r ${c}"${toneAttr} data-details><template><div class="d-detail sc-detail"><span data-detail-icon></span><span data-detail-text></span></div></template></div>`);
         // As large as reads well: one line per detail, or two when the box is tall enough and that
@@ -805,7 +415,9 @@ export function sceneTemplate(scene: Scene, id: string, format: FormatId, photos
         const per = b.h / n / pa; // each detail's share of the height, in cqw
         const one = Math.min(per * 0.5, (b.w * 0.94) / (longest * 0.56 + 1.6));
         const two = Math.min(per / 2.7, (b.w * 0.94) / (longest * 0.3 + 1.6));
-        const size = Math.max(one, two);
+        // With a measurement, that size leads and the computed one is only a ceiling for safety.
+        // Both are in cqw: a measured size is already a share of the poster's short side.
+        const size = layer.size ? Math.min(layer.size, Math.max(one, two) * 1.3) : Math.max(one, two);
         css.push(`.${c} { gap: ${(per * 0.18).toFixed(2)}cqw; } .${c} .sc-detail { display: flex; align-items: flex-start; gap: 0.5em; font-family: var(--f-display); font-weight: 700; font-size: clamp(2.1cqmin, ${size.toFixed(2)}cqw, 4.8cqmin); line-height: 1.18; justify-content: ${align}; } .${c} .sc-detail svg { margin-top: 0.1em; }`);
         css.push(`.${c} .sc-detail svg { width: 1em; height: 1em; flex: none; }`);
       } else if (layer.role === 'badge') {
@@ -884,141 +496,7 @@ function cutBox(place: Box, p?: PhotoInfo): Box {
   return { x: place.x + b.x * place.w, y: place.y + b.y * place.h, w: b.w * place.w, h: b.h * place.h };
 }
 
-// -------------------------------------------------------------------------- people and gutters
-
-/**
- * Nobody is cut by a hard edge: where the people in a photo (their box in the photo, from SAM 3)
- * cross a frame's edge inside the poster, the photo is moved, then shown wider, to keep them in;
- * if they still don't fit, that edge fades softly instead. Returns what it did, for the record.
- */
-export function keepPeopleInFrame(layer: PhotoLayer, people: Box01, canvasAspect: number, photo: { width: number; height: number }): string[] {
-  const done: string[] = [];
-  const pa = photo.width / photo.height;
-  // The people should be clear of soft edges too (a face under a fade is half gone). When the
-  // frame is so much taller (or wider) than the photo that covering it zooms them out of view, the
-  // frame gives way: it ends where the photo does, fading into what's behind (a designer's move
-  // when a photo can't fill a space).
-  shrinkToShowPeople(layer, people, canvasAspect, photo, done);
-  const f = layer.frame;
-  const inside = { left: f.x > 0.5, right: f.x + f.w < 99.5, top: f.y > 0.5, bottom: f.y + f.h < 99.5 };
-  const soft = new Set(fadeSides(layer.fade));
-  if (soft.has('edges') || !layer.place) return done;
-  const span = (p: Box) => ({ x0: p.x + people.x * p.w, x1: p.x + (people.x + people.w) * p.w, y0: p.y + people.y * p.h, y1: p.y + (people.y + people.h) * p.h });
-  // Small overhangs (a hand, an elbow) are fine: 4% of the people's own size.
-  const cuts = (p: Box) => {
-    const b = span(p);
-    const tx = (b.x1 - b.x0) * 0.04;
-    const ty = (b.y1 - b.y0) * 0.04;
-    return {
-      left: inside.left && !soft.has('left') && b.x0 < f.x - tx,
-      right: inside.right && !soft.has('right') && b.x1 > f.x + f.w + tx,
-      top: inside.top && !soft.has('top') && b.y0 < f.y - ty,
-      bottom: inside.bottom && !soft.has('bottom') && b.y1 > f.y + f.h + ty
-    };
-  };
-  const c0 = cuts(layer.place);
-  if (!c0.left && !c0.right && !c0.top && !c0.bottom) return done;
-  // Wider view first when the people are bigger than the frame (the least zoom that covers it).
-  let place = layer.place;
-  // People may run off the poster's own edge by up to 12% of their size (a shoulder, not half a group).
-  const fits = (p: Box) => {
-    const b = span(p);
-    const w = b.x1 - b.x0;
-    const h = b.y1 - b.y0;
-    const roomX = f.w * 1.04 + (inside.left ? 0 : w * 0.12) + (inside.right ? 0 : w * 0.12);
-    const roomY = f.h * 1.04 + (inside.top ? 0 : h * 0.12) + (inside.bottom ? 0 : h * 0.12);
-    return { x: w <= roomX, y: h <= roomY };
-  };
-  if (!fits(place).x || !fits(place).y) {
-    const least = placeFromCrop(f, canvasAspect, photo);
-    if (least.w < place.w - 0.5) {
-      place = { ...least };
-      done.push('shown wider');
-    }
-  }
-  // Each direction: people that fit are moved in; people that don't stay centred on the frame.
-  const b = span(place);
-  const ok = fits(place);
-  const cx = (b.x0 + b.x1) / 2;
-  const cy = (b.y0 + b.y1) / 2;
-  let dx = 0;
-  let dy = 0;
-  if (ok.x) {
-    if (b.x1 > f.x + f.w && inside.right) dx = f.x + f.w - b.x1;
-    if (b.x0 + dx < f.x && inside.left) dx = f.x - b.x0;
-  } else dx = f.x + f.w / 2 - cx;
-  if (ok.y) {
-    if (b.y1 > f.y + f.h && inside.bottom) dy = f.y + f.h - b.y1;
-    if (b.y0 + dy < f.y && inside.top) dy = f.y - b.y0;
-  } else dy = f.y + f.h * 0.45 - cy;
-  place = { ...place, x: Math.max(f.x + f.w - place.w, Math.min(f.x, place.x + dx)), y: Math.max(f.y + f.h - place.h, Math.min(f.y, place.y + dy)) };
-  if (place.x !== layer.place.x || place.y !== layer.place.y || place.w !== layer.place.w) {
-    layer.place = place;
-    layer.crop = undefined;
-    if (!done.length) done.push('moved');
-  }
-  // Still cut: soften those edges.
-  const c = cuts(layer.place);
-  const sides = (['left', 'right', 'top', 'bottom'] as const).filter((k) => c[k]);
-  if (sides.length) {
-    const all = Array.from(new Set([...fadeSides(layer.fade), ...sides]));
-    layer.fade = { side: all[0], size: Math.max(layer.fade?.size || 0, 22), also: all.length > 1 ? all.slice(1) : undefined };
-    done.push(`faded ${sides.join(' and ')}`);
-  }
-  return done;
-}
-
-function shrinkToShowPeople(layer: PhotoLayer, people: Box01, canvasAspect: number, photo: { width: number; height: number }, done: string[]): void {
-  const f = layer.frame;
-  const p = layer.place;
-  if (!p || layer.shape === 'circle' || layer.shape === 'blob' || layer.shape === 'organic') return;
-  const pa = photo.width / photo.height;
-  const soft = new Set(fadeSides(layer.fade));
-  const fs = (layer.fade?.size || 0) / 100;
-  // The clear part of the frame (fades take their share), in % of the poster.
-  // People may reach halfway into a fade (its inner half is nearly solid), and only their heads and
-  // upper bodies (the top 60% of them) must show: a crop through the waist is a normal crop.
-  const clearW = f.w * (1 - (soft.has('left') ? fs / 2 : 0) - (soft.has('right') ? fs / 2 : 0));
-  const clearH = f.h * (1 - (soft.has('top') ? fs / 2 : 0) - (soft.has('bottom') ? fs / 2 : 0));
-  const upperH = people.h * 0.6;
-  const peopleW = people.w * p.w;
-  const peopleH = upperH * p.h;
-  if (peopleW <= clearW * 1.04 && peopleH <= clearH * 1.04) return;
-  // The zoom at which the people fit the clear part (width % of the poster for the whole photo).
-  const needW = Math.min(clearW / people.w, ((clearH / upperH) * pa) / canvasAspect);
-  if (needW >= p.w - 0.5) return;
-  const newH = ((needW / 100) * canvasAspect / pa) * 100; // the photo's height at that zoom
-  const newWOfPhoto = needW;
-  const tall = newH < f.h - 0.5;
-  const wide = newWOfPhoto < f.w - 0.5;
-  // Give way on one side only, by at most 38% of the frame (beyond that, fades do better).
-  if (tall && newH >= f.h * 0.62) {
-    const atBottom = f.y + f.h >= 99.5;
-    const atTop = f.y <= 0.5;
-    const y = atBottom ? f.y + f.h - newH : atTop ? f.y : Math.max(f.y, Math.min(f.y + f.h - newH, p.y + (people.y + people.h / 2) * p.h - newH / 2));
-    layer.frame = { ...f, y, h: newH };
-    const side: FadeSide = atBottom ? 'top' : atTop ? 'bottom' : 'top';
-    const all = Array.from(new Set([...fadeSides(layer.fade), side]));
-    layer.fade = { side: all[0], size: Math.max(layer.fade?.size || 0, 18), also: all.length > 1 ? all.slice(1) : undefined };
-    layer.place = coverFrame({ x: p.x + (people.x + people.w / 2) * p.w - (people.x + people.w / 2) * needW, y, w: needW, h: newH }, layer.frame, canvasAspect, pa);
-    layer.crop = undefined;
-    done.push(`frame ends with the photo (${Math.round(newH)}% high), fading at the ${side}`);
-  } else if (wide && !tall && newWOfPhoto >= f.w * 0.62) {
-    const atRight = f.x + f.w >= 99.5;
-    const atLeft = f.x <= 0.5;
-    const x = atRight ? f.x + f.w - newWOfPhoto : atLeft ? f.x : f.x + (f.w - newWOfPhoto) / 2;
-    layer.frame = { ...f, x, w: newWOfPhoto };
-    const side: FadeSide = atRight ? 'left' : 'right';
-    const all = Array.from(new Set([...fadeSides(layer.fade), side]));
-    layer.fade = { side: all[0], size: Math.max(layer.fade?.size || 0, 18), also: all.length > 1 ? all.slice(1) : undefined };
-    layer.place = coverFrame({ x, y: p.y, w: needW, h: newH }, layer.frame, canvasAspect, pa);
-    layer.crop = undefined;
-    done.push(`frame ends with the photo (${Math.round(newWOfPhoto)}% wide), fading at the ${side}`);
-  }
-}
-
-/** A box in shares of a photo (0–1). */
-export type Box01 = { x: number; y: number; w: number; h: number };
+// ------------------------------------------------------------------------- words and gutters
 
 /**
  * No two blocks of words sit on each other. Boxes come from a reading of a picture, and two can
@@ -1091,35 +569,14 @@ export function keepGutters(scene: Scene): void {
   }
 }
 
-// ------------------------------------------------------------------------------------ new shapes
-
-/**
- * The scene on a canvas of another shape. With `boxes` (from a quick model's new layout), every
- * layer moves there; without, positions keep their percentages (a portrait layout stretched to a
- * landscape keeps its order). Either way each photo keeps showing the part it showed.
- */
-export function reshapeScene(scene: Scene, aspect: number, photos: PhotoInfo[], boxes?: Map<string, Box>): Scene {
-  const next: Scene = JSON.parse(JSON.stringify(scene));
-  for (const l of next.layers) {
-    const b = boxes?.get(l.id);
-    if (l.type === 'photo') {
-      const p = photos[l.photo];
-      const old = l.place || (p ? placeFromCrop(l.frame, scene.aspect, p, l.crop) : null);
-      // The part of the photo the frame showed (shares of the photo).
-      const crop = old ? { x: Math.max(0, (l.frame.x - old.x) / old.w), y: Math.max(0, (l.frame.y - old.y) / old.h), w: Math.min(1, l.frame.w / old.w) } : l.crop;
-      if (b) l.frame = { x: b.x, y: b.y, w: Math.max(2, b.w), h: Math.max(2, b.h) };
-      l.crop = crop;
-      l.place = p ? placeFromCrop(l.frame, aspect, p, crop) : undefined;
-      l.mask = l.shape === 'organic' ? l.mask : undefined;
-    } else if (b) l.box = { x: b.x, y: b.y, w: Math.max(2, b.w), h: Math.max(2, b.h) };
-  }
-  next.aspect = aspect;
-  return next;
-}
-
 // --------------------------------------------------------------------------------------- the doc
 
-export type SceneDoc = DesignDoc & { scene: Scene; conceptUrl?: string };
+/**
+ * A poster, everything needed to draw it again. `references` are the photographs the image model
+ * designed from: they are not drawn on the poster (its photography lives in the backdrop art), but
+ * a redesign needs them, so they travel with the document.
+ */
+export type SceneDoc = DesignDoc & { scene: Scene; conceptUrl?: string; references?: PhotoSlot[] };
 
 export function sceneDoc(o: {
   id: string;
@@ -1131,6 +588,8 @@ export function sceneDoc(o: {
   primaryLogo: string;
   campaignLogos: string[];
   conceptUrl?: string;
+  /** The photographs the design was made from (kept for a redesign, not drawn). */
+  references?: PhotoSlot[];
 }): SceneDoc {
   const used = new Set(o.scene.layers.filter((l): l is PhotoLayer => l.type === 'photo').map((l) => l.photo));
   const last = used.size ? Math.max(...used) : -1;
@@ -1147,7 +606,8 @@ export function sceneDoc(o: {
     sponsors: o.scene.layers.some((l) => l.type === 'partners') ? o.sponsors : [],
     background: o.scene.backdrop.kind === 'art' && o.art ? { url: o.art.url, width: o.art.width, height: o.art.height, prompt: 'scene backdrop' } : null,
     scene: o.scene,
-    conceptUrl: o.conceptUrl
+    conceptUrl: o.conceptUrl,
+    references: o.references?.length ? o.references : undefined
   };
 }
 

@@ -22,7 +22,7 @@ export interface IAppConfig extends Document {
   geminiKeyUpdatedAt?: Date;
   geminiKeyUpdatedBy?: mongoose.Types.ObjectId;
 
-  // fal.ai (Qwen image models, SAM 3 cut-outs, BiRefNet, Qwen layer splitting)
+  // fal.ai (Seedream 5.5 designs posters, Ideogram 3.0 measures their type, BiRefNet removes backgrounds)
   falApiKey?: string;
   falKeyUpdatedAt?: Date;
   falKeyUpdatedBy?: mongoose.Types.ObjectId;

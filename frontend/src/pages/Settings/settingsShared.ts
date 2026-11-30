@@ -23,7 +23,7 @@ export const PROVIDERS: { id: ProviderId; name: string; keyHint: string; placeho
 export type KeyProviderId = ProviderId | 'fal';
 export const KEY_PROVIDERS: { id: KeyProviderId; name: string; keyHint: string; placeholder: string }[] = [
   ...PROVIDERS,
-  { id: 'fal', name: 'fal.ai (Qwen, SAM 3)', keyHint: 'From fal.ai › Keys (id:secret). Runs the Qwen image models, and cuts people out of photos so they can break out of a poster’s frame.', placeholder: 'xxxxxxxx-…:…' }
+  { id: 'fal', name: 'fal.ai (Seedream, Ideogram)', keyHint: 'From fal.ai › Keys (id:secret). Posters need this: Seedream designs them and Ideogram measures their type so your own fonts can be set into it. It also removes photo backgrounds.', placeholder: 'xxxxxxxx-…:…' }
 ];
 
 export const SECTORS = ['Tech', 'Retail', 'Healthcare', 'Finance', 'Education', 'Manufacturing', 'Food and drink', 'Hospitality', 'Beauty', 'Non-profit', 'Club or association', 'Faith', 'Government', 'Other'];

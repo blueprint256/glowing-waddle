@@ -68,7 +68,7 @@ export async function getProviderKey(provider: LLMProvider): Promise<string> {
         if (process.env.FAL_KEY) {
           return process.env.FAL_KEY;
         }
-        throw new Error('fal.ai key not configured (Qwen image models, cut-outs). An admin adds it in Settings › AI.');
+        throw new Error('fal.ai key not configured (Seedream designs posters, Ideogram measures their type). An admin adds it in Settings › AI.');
 
       case 'gemini':
         if (config.geminiApiKey) {
@@ -787,12 +787,18 @@ export async function renderImage(options: {
   const model = await currentImageModel(options.purpose || 'create', options.use || 'pictures');
   const info = imageModelInfo(model);
   if (info?.provider === 'fal') {
-    // Qwen on fal: words only → Qwen-Image; with pictures → Qwen-Image-Edit-Plus (usage logged there).
-    const { qwenImage, qwenEdit } = await import('./falService');
-    const images = (options.images || []).map((i) => i.buffer);
-    return images.length
-      ? qwenEdit({ prompt: options.prompt, images, size: options.size, userId: options.userId, promptName: options.promptName })
-      : qwenImage({ prompt: options.prompt, size: options.size, userId: options.userId, promptName: options.promptName });
+    // Seedream on fal: words only → text-to-image; with pictures → edit (usage logged there).
+    const { seedreamPoster } = await import('./falService');
+    const [w, h] = options.size.split('x').map(Number);
+    const out = await seedreamPoster({
+      prompt: options.prompt,
+      width: w || 1024,
+      height: h || 1024,
+      references: (options.images || []).map((i) => i.buffer),
+      userId: options.userId,
+      promptName: options.promptName
+    });
+    return out.image;
   }
   try {
     const openai = await getOpenAIClient();
