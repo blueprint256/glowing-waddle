@@ -265,9 +265,19 @@ export function assignRoles(texts: MeasuredText[], want: Want, imgW: number, img
     .sort((a, b) => b.fontSize - a.fontSize);
   const head = pool.shift();
   if (!head) return [];
-  const out: Placed[] = [{ role: 'headline', box: toBox(head, imgW, imgH), m: head }];
-  const headTop = head.y / imgH;
-  const headBottom = (head.y + head.height) / imgH;
+  // A block nearly the size of the headline, set in the same face, is the headline carrying on —
+  // never a supporting line. Where the reader hasn't already joined them (an unusual gap, a line
+  // set in a different weight), they are joined here, because a subhead the size of its headline
+  // is not a hierarchy and no amount of fitting will rescue it.
+  const carryOn: MeasuredText[] = [];
+  for (let i = pool.length - 1; i >= 0; i--) {
+    const m = pool[i];
+    if (m.tier && m.tier === head.tier && m.fontSize >= head.fontSize * 0.7) carryOn.push(...pool.splice(i, 1));
+  }
+  const headBox = carryOn.length ? mergeBox([head, ...carryOn].map((m) => toBox(m, imgW, imgH))) : toBox(head, imgW, imgH);
+  const out: Placed[] = [{ role: 'headline', box: headBox, m: head, lines: 1 + carryOn.length }];
+  const headTop = Math.min(head.y, ...carryOn.map((m) => m.y)) / imgH;
+  const headBottom = Math.max(head.y + head.height, ...carryOn.map((m) => m.y + m.height)) / imgH;
   const left = pool;
 
   const take = (pick: (m: MeasuredText) => boolean): MeasuredText | undefined => {
@@ -362,7 +372,9 @@ export function measuredScene(a: MeasuredSceneAsk): Scene | null {
       font: faceFor(role),
       // How many lines the measured block actually ran to, worked out in the picture's own pixels so
       // no share-of-width and share-of-height ever get mixed.
-      lines: role === 'details' ? p.lines : role === 'headline' ? Math.max(1, Math.round(p.m.height / Math.max(1, p.m.fontSize * p.m.lineHeight))) : 2,
+      // How many lines the block actually ran to: the reader's own count where it joined them,
+      // otherwise worked out in the picture's pixels so no share-of-width and share-of-height mix.
+      lines: role === 'details' || role === 'headline' ? Math.max(1, p.lines ?? Math.round(p.m.height / Math.max(1, p.m.fontSize * p.m.lineHeight))) : 2,
       // The size Seedream set it at, in hundredths of the poster's short side — the renderer takes
       // this as the ceiling and only comes down from it if the brand's own face needs the room.
       size: (p.m.fontSize / short) * 100,
@@ -382,6 +394,13 @@ export function measuredScene(a: MeasuredSceneAsk): Scene | null {
 
   // The reserved band: the real logo, and the partner strip beside it when there are partners.
   const band = RESERVED.band;
+  // A block may be measured above the band and still reach down into it, which puts words inside
+  // the logo's clear space. The band belongs to the logos, so words stop short of it.
+  for (const l of layers) {
+    if (l.type !== 'text') continue;
+    const over = l.box.y + l.box.h - (band.y - 1.5);
+    if (over > 0) l.box.h = Math.max(2, l.box.h - over);
+  }
   const logoW = a.partners ? band.w * RESERVED.logoShare : Math.min(band.w, 38);
   layers.push({ type: 'logo', id: 'logo', box: { x: band.x, y: band.y, w: logoW, h: band.h * 0.8 }, align: 'left' });
   if (a.partners) {

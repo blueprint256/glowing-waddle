@@ -330,7 +330,6 @@ function sameBlock(a: Line, b: Line): boolean {
     a.tier === b.tier &&
     // A headline's second line is often set a little smaller to fit; that is still one headline.
     Math.abs(a.fontSize - b.fontSize) <= size * 0.25 &&
-    Math.abs(a.weight - b.weight) < 100 &&
     a.align === b.align &&
     Math.abs(edge(a) - edge(b)) <= Math.max(8, size * 0.3) &&
     b.y >= a.y &&

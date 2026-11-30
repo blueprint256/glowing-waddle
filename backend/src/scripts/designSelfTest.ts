@@ -24,7 +24,7 @@ import { callClaudeTool } from '../design/claude';
 import { copyWithoutAI, factsInBrief, voiceText } from '../design/brief';
 import { FONT_DIR, fontFormatOf, fontStack, customFontFaceCss } from '../design/fonts';
 import { buildPage } from '../design/page';
-import { COPY_TOOL, copyPrompt, brandFontShare, measuredScene, posterPrompt, snapColor, variationFor } from '../design/poster';
+import { COPY_TOOL, RESERVED, copyPrompt, brandFontShare, measuredScene, posterPrompt, snapColor, variationFor } from '../design/poster';
 import { FAL_MODELS, FAL_PRICES, seedreamSize } from '../services/falService';
 import { htmlSkeleton, readMeasuredText, readOverlayHtml, shapeOf, type MeasuredText } from '../design/measuredText';
 import { IMAGE_USAGE_MODEL_PATTERN, resolveImageModel } from '../lib/imageModels';
@@ -536,6 +536,38 @@ async function main() {
       nested.length === 2 && nested[0].text === 'Coffee & Cake Morning' && nested[0].color === '#FFFFFF' && nested[0].tier === 'h1' &&
         centred.length === 1 && centred[0].text === 'ONE LONG LINE SHORT',
       'words inside a nested colour box are kept, and centred lines merge on their centre'
+    );
+  }
+
+  // A subhead the size of its headline is not a hierarchy. Where the reader leaves a headline's
+  // lines apart, the roles join them, and nothing is allowed to reach into the logo's band.
+  {
+    const mt = (text: string, x: number, y: number, w: number, h: number, size: number, extra: Partial<MeasuredText> = {}): MeasuredText =>
+      ({ text, x, y, width: w, height: h, angle: 0, align: 'left', fontSize: size, lineHeight: 1.2, ...extra }) as MeasuredText;
+    const texts: MeasuredText[] = [
+      mt('Coffee &', 85, 110, 600, 120, 120, { tier: 'h1', color: '#ffffff', bold: true }),
+      mt('Cake Morning', 86, 345, 520, 110, 113, { tier: 'h1', color: '#ffffff', bold: true }),
+      mt('Free entry, no booking needed', 84, 509, 400, 40, 29, { tier: 'body', color: '#eeeeee' }),
+      mt('Sat 13 Dec', 84, 600, 300, 36, 26, { tier: 'body', color: '#eeeeee' }),
+      mt('Come along', 700, 900, 240, 50, 24, { tier: 'body', color: '#17458f', align: 'center' })
+    ];
+    const copy: DesignText = { headline: 'Coffee & Cake Morning', subhead: 'Free entry, no booking needed', details: [{ kind: 'date', text: 'Sat 13 Dec' }], cta: 'Come along' };
+    const sc = measuredScene({ texts, imageWidth: 1024, imageHeight: 1280, copy, kit, partners: 0 });
+    const by = (r: string) => (sc?.layers || []).find((l: any) => l.role === r) as any;
+    const low = measuredScene({
+      texts: [mt('BIG', 80, 200, 600, 120, 120, { tier: 'h1' }), mt('a line that reaches low', 80, 1000, 600, 150, 30, { tier: 'body' })],
+      imageWidth: 1024,
+      imageHeight: 1280,
+      copy: { headline: 'BIG', subhead: 'a line that reaches low' },
+      kit,
+      partners: 0
+    });
+    const deepest = Math.max(...(low?.layers || []).filter((l) => l.type === 'text').map((l: any) => l.box.y + l.box.h));
+    check(
+      !!by('headline') && !!by('subhead') && by('headline').size > by('subhead').size * 2.5 && by('headline').lines === 2 &&
+        by('headline').box.h > 20 && by('subhead').box.y > by('headline').box.y + by('headline').box.h - 1 &&
+        deepest <= RESERVED.band.y - 1.4,
+      `a headline's lines make one headline (${by('headline')?.size.toFixed(1)} against a subhead of ${by('subhead')?.size.toFixed(1)}), and words stop short of the logo band (${deepest.toFixed(1)}%)`
     );
   }
 
