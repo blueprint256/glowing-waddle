@@ -244,14 +244,21 @@ interface Line extends MeasuredText {
   weight: number;
 }
 
-/** Every absolutely placed box in the overlay, in the overlay's own pixels. */
+/**
+ * Every absolutely placed box in the overlay, in the overlay's own pixels, with what it contains.
+ *
+ * The boxes nest — a placed box holds another that carries only the colour, and the words sit
+ * inside that — so the markup is walked with its depth tracked rather than split on a tag. Splitting
+ * cut each box off at its first child and lost the words of every line that had one.
+ */
 function overlayLines(html: string): { lines: Line[]; width: number; height: number } {
-  const chunks = html.split(/<div\b/i).slice(1);
   let width = 0;
   let height = 0;
   const lines: Line[] = [];
-  for (const chunk of chunks) {
-    const style = (chunk.match(/style\s*=\s*"([^"]*)"/i) || [])[1] || '';
+  const open = /<div\b([^>]*)>/gi;
+  let m: RegExpExecArray | null;
+  while ((m = open.exec(html))) {
+    const style = (m[1].match(/style\s*=\s*"([^"]*)"/i) || [])[1] || '';
     const w = px(css(style, 'width'));
     const h = px(css(style, 'height'));
     const left = px(css(style, 'left'));
@@ -266,15 +273,28 @@ function overlayLines(html: string): { lines: Line[]; width: number; height: num
     }
     const size = px(css(style, 'font-size'));
     if (!w || !h || !size) continue;
-    // The colour sits on the span inside the box, so it is taken from the rest of this chunk.
-    const color = (chunk.match(/color\s*:\s*(#[0-9a-f]{3,8}|rgba?\([^)]*\))/i) || [])[1];
+    // Everything this box holds, to its own closing tag: its children included, which is where the
+    // colour and the words are.
+    const from = open.lastIndex;
+    let depth = 1;
+    const tag = /<(\/?)div\b[^>]*>/gi;
+    tag.lastIndex = from;
+    let to = html.length;
+    let t: RegExpExecArray | null;
+    while ((t = tag.exec(html))) {
+      depth += t[1] ? -1 : 1;
+      if (depth === 0) {
+        to = t.index;
+        break;
+      }
+    }
+    const inner = html.slice(from, to);
+    const color = (inner.match(/color\s*:\s*(#[0-9a-f]{3,8}|rgba?\([^)]*\))/i) || [])[1] || (css(style, 'color') || undefined);
     const family = (css(style, 'font-family') || '').replace(/['"]/g, '').trim().toLowerCase();
     const lh = px(css(style, 'line-height'));
     const alignRaw = (css(style, 'text-align') || 'left').toLowerCase();
     const weight = px(css(style, 'font-weight')) ?? 400;
-    const text = chunk
-      // The chunk begins inside this box's own opening tag, so that is dropped before its markup.
-      .replace(/^[^>]*>/, '')
+    const text = inner
       .replace(/<[^>]*>/g, ' ')
       .replace(/&amp;/gi, '&')
       .replace(/&nbsp;/gi, ' ')
@@ -303,14 +323,18 @@ function overlayLines(html: string): { lines: Line[]; width: number; height: num
 /** Lines of one paragraph: same slot, same edge, same size, one line apart. */
 function sameBlock(a: Line, b: Line): boolean {
   const size = Math.max(a.fontSize, b.fontSize);
+  // The edge that lines up is the one the type is set from: centred lines share a centre, not a
+  // left, and their lefts can be a long way apart on a two-line headline.
+  const edge = (l: Line) => (l.align === 'center' ? l.x + l.width / 2 : l.align === 'right' ? l.x + l.width : l.x);
   return (
     a.tier === b.tier &&
-    Math.abs(a.fontSize - b.fontSize) <= size * 0.12 &&
+    // A headline's second line is often set a little smaller to fit; that is still one headline.
+    Math.abs(a.fontSize - b.fontSize) <= size * 0.25 &&
     Math.abs(a.weight - b.weight) < 100 &&
     a.align === b.align &&
-    Math.abs(a.x - b.x) <= Math.max(6, size * 0.25) &&
+    Math.abs(edge(a) - edge(b)) <= Math.max(8, size * 0.3) &&
     b.y >= a.y &&
-    b.y - (a.y + a.height) <= size * 1.1
+    b.y - (a.y + a.height) <= size * 1.3
   );
 }
 

@@ -513,6 +513,30 @@ async function main() {
       brandFontShare(t, [], ['h1', 'h2', 'body', 'small']) === 1 && brandFontShare(t, [], ['h1']) === 1 / 3,
       'a line set from a slot we sent a font file for counts as the brand’s own type'
     );
+
+    // The boxes nest: a placed box holds another carrying only the colour, with the words inside
+    // that. Reading the markup by splitting on the tag cut every box off at its first child.
+    const nested = readOverlayHtml(
+      `<div style="position:relative;width:896px;height:1120px">
+<div style="position:absolute;left:85.0px;top:110.5px;width:600px;height:120px;font-size:143.0px;font-family:'font_h1';font-weight:800;text-align:left"><div style="color:#FFFFFF">Coffee &amp;</div></div>
+<div style="position:absolute;left:86.3342px;top:345.0px;width:520px;height:110px;font-size:131.0px;font-family:'font_h1';font-weight:800;text-align:left"><div style="color:#FFFFFF">Cake Morning</div></div>
+<div style="position:absolute;left:84.0px;top:509.5px;width:400px;height:40px;font-size:29.0px;font-family:'font_body';font-weight:400;text-align:left"><div style="color:#EEEEEE">Free entry</div></div></div>`,
+      1024,
+      1280
+    );
+    // A centred headline's lines share a centre, not a left edge.
+    const centred = readOverlayHtml(
+      `<div style="position:relative;width:896px;height:1120px">
+<div style="position:absolute;left:100px;top:100px;width:700px;height:90px;font-size:90px;font-family:'font_h1';font-weight:800;text-align:center"><div style="color:#fff">ONE LONG LINE</div></div>
+<div style="position:absolute;left:300px;top:200px;width:300px;height:90px;font-size:90px;font-family:'font_h1';font-weight:800;text-align:center"><div style="color:#fff">SHORT</div></div></div>`,
+      1024,
+      1280
+    );
+    check(
+      nested.length === 2 && nested[0].text === 'Coffee & Cake Morning' && nested[0].color === '#FFFFFF' && nested[0].tier === 'h1' &&
+        centred.length === 1 && centred[0].text === 'ONE LONG LINE SHORT',
+      'words inside a nested colour box are kept, and centred lines merge on their centre'
+    );
   }
 
   // Brand colours and brand type: a measured colour snaps to the brand role it was reaching for,
