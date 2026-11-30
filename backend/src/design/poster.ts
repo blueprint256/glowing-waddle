@@ -1,4 +1,4 @@
-import type { MeasuredText } from '../services/falService';
+import type { MeasuredText } from './measuredText';
 import type { Box, ColorRole, Scene, SceneLayer, TextLayer } from './scene';
 import { brandColors } from './scene';
 import type { BrandKit, DesignText } from './types';

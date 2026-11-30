@@ -25,7 +25,8 @@ import { copyWithoutAI, factsInBrief, voiceText } from '../design/brief';
 import { FONT_DIR, fontFormatOf, fontStack, customFontFaceCss } from '../design/fonts';
 import { buildPage } from '../design/page';
 import { COPY_TOOL, copyPrompt, brandFontShare, measuredScene, posterPrompt, snapColor, variationFor } from '../design/poster';
-import { FAL_MODELS, FAL_PRICES, seedreamSize, type MeasuredText } from '../services/falService';
+import { FAL_MODELS, FAL_PRICES, seedreamSize } from '../services/falService';
+import { readMeasuredText, shapeOf, type MeasuredText } from '../design/measuredText';
 import { IMAGE_USAGE_MODEL_PATTERN, resolveImageModel } from '../lib/imageModels';
 import {
   brandColors,
@@ -443,6 +444,39 @@ async function main() {
     );
     const empty = measuredScene({ texts: [texts[6]], imageWidth: W, imageHeight: H, copy, kit, partners: 0 });
     check(empty === null, 'a poster with no measurable type is dropped, not given a guessed layout');
+  }
+
+  // Reading the type an image model drew. This is the one step that reads another system's output,
+  // and its field names are undocumented, so every shape it has been seen to return is covered.
+  {
+    const nested = [
+      {
+        role: 'h1',
+        bbox: { x: 80, y: 340, width: 850, height: 180 },
+        items: [
+          { spans: [{ text: 'COFFEE &', font_size: 96, color: '#ffffff', font_name: 'Open Sans', font_weight: '700', line_height: 1.05, alignment: 'left' }] },
+          { spans: [{ text: 'CAKE MORNING', font_size: 96, color: '#ffffff', font_name: 'Open Sans' }] }
+        ]
+      },
+      { role: 'body', bbox: { x: 80, y: 640, width: 320, height: 36 }, items: [{ spans: [{ text: 'Sat 13 Dec', font_size: 30, color: '#ffffff' }] }] }
+    ];
+    const a = readMeasuredText(nested, 1024, 1280);
+    // Boxes only on the leaves: it drops a level rather than giving up.
+    const deep = readMeasuredText([{ role: 'h1', items: [{ text: 'HEADLINE', box: { left: 10, top: 20, width: 300, height: 60 }, font_size: 48 }] }], 1024, 1280);
+    const unit = readMeasuredText([{ text: 'HI', bbox: { x: 0.1, y: 0.25, width: 0.5, height: 0.1 }, font_size: 0.08 }], 1024, 1280);
+    const corners = readMeasuredText([{ text: 'HI', bbox: { x0: 100, y0: 200, x1: 400, y1: 260 }, font_size: 40 }], 1024, 1280);
+    const shape = shapeOf({ image: { url: 'x' }, text_containers: [{ role: 'h1', items: [{ spans: [{ text: 'SECRET WORDS', font_size: 96 }] }] }] });
+    check(
+      a.length === 2 && a[0].text === 'COFFEE & CAKE MORNING' && a[0].fontSize === 96 && a[0].fontName === 'Open Sans' && a[0].bold === true && Math.abs(a[0].lineHeight - 1.05) < 0.001 &&
+        a[0].x === 80 && a[0].width === 850 &&
+        deep.length === 1 && deep[0].x === 10 && deep[0].fontSize === 48 &&
+        Math.abs(unit[0].x - 102.4) < 0.1 && Math.abs(unit[0].height - 128) < 0.1 &&
+        corners[0].x === 100 && corners[0].width === 300 &&
+        !readMeasuredText([{ nonsense: true }], 1024, 1280).length && !readMeasuredText(null, 1024, 1280).length &&
+        // The shape goes in the log when nothing can be read, so it must name fields and no words.
+        !shape.includes('SECRET') && shape.includes('spans'),
+      `the measured type is read whatever shape it arrives in ("${a[0].text}")`
+    );
   }
 
   // Brand colours and brand type: a measured colour snaps to the brand role it was reaching for,

@@ -6,7 +6,7 @@ import { brandText, copyWithoutAI } from '../design/brief';
 import { cleanCopy, sceneDoc, sceneTemplate, separateText, keepGutters, brandColors, type SceneDoc } from '../design/scene';
 import { COPY_SYSTEM, COPY_TOOL, POSTER, copyPrompt, measuredScene, posterPrompt, variationFor, brandFontShare } from '../design/poster';
 import { brandFamilyNames, brandFontFiles } from './designFonts';
-import { FAL_MODELS, FAL_PRICES, layerizeText, seedreamPoster, type BrandFontFile } from './falService';
+import { FAL_MODELS, FAL_PRICES, layerizeText, seedreamPoster, shapeOf, type BrandFontFile } from './falService';
 import type { BrandKit, DesignTemplate, DesignText, FormatId, PhotoSlot, SponsorSlot } from '../design/types';
 
 type Id = mongoose.Types.ObjectId;
@@ -171,8 +171,17 @@ async function onePoster(a: OneAsk): Promise<PosterOption | null> {
   }
   if (!measured.texts.length) {
     // A poster we can't measure is a poster we'd have to guess a layout for, which is the one thing
-    // this engine doesn't do. The option is dropped and the picture kept so the run can be read.
-    await input.log('Design · type measurement', 'fal/ideogram-layerize', { input: 0, output: 0 }, measured.cost, 0, false, `No type measured · poster: ${conceptUrl}`.slice(0, 1900));
+    // this engine doesn't do. The option is dropped, the picture kept, and the answer's shape (field
+    // names only, never a poster's words) written down so the reader can be fixed against it.
+    await input.log(
+      'Design · type measurement',
+      'fal/ideogram-layerize',
+      { input: 0, output: 0 },
+      measured.cost,
+      0,
+      false,
+      `No type measured · shape: ${shapeOf(measured.raw)} · poster: ${conceptUrl}`.slice(0, 1900)
+    );
     return null;
   }
 

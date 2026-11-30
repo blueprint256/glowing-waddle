@@ -2,6 +2,7 @@ import mongoose from 'mongoose';
 import sharp from 'sharp';
 import { LLMUsage } from '../models/LLMUsage';
 import { getProviderKey } from './llmService';
+import { readMeasuredText, shapeOf, type MeasuredText } from '../design/measuredText';
 
 /**
  * fal.ai: one key (Settings › AI, or FAL_KEY in .env) for the two models the poster engine runs on.
@@ -181,7 +182,7 @@ export async function seedreamPoster(o: SeedreamAsk): Promise<{ image: Buffer; w
     num_images: 1,
     output_format: 'png',
     enable_safety_checker: true,
-    enable_watermark: false
+    watermark: false
   };
   if (edit) {
     input.image_urls = await Promise.all(refs.map((b) => dataUri(b)));
@@ -196,28 +197,8 @@ export async function seedreamPoster(o: SeedreamAsk): Promise<{ image: Buffer; w
 
 // ------------------------------------------------------------------- Ideogram 3.0 Layerize Text
 
-/** One line of type Ideogram measured on the poster, in the picture's own pixels. */
-export interface MeasuredText {
-  text: string;
-  x: number;
-  y: number;
-  width: number;
-  height: number;
-  /** Degrees; 0 for ordinary horizontal type. */
-  angle: number;
-  align: 'left' | 'center' | 'right';
-  /** Pixels. */
-  fontSize: number;
-  /** A multiple of the font size. */
-  lineHeight: number;
-  color?: string;
-  bold?: boolean;
-  /** Ideogram's own word for what the line is doing: "heading", "body"… */
-  role?: string;
-  /** The font it matched, and what else it considered — how we see whether the brand font won. */
-  fontName?: string;
-  fontAlternatives?: string[];
-}
+export type { MeasuredText };
+export { shapeOf };
 
 export interface LayerizeResult {
   /** The poster with every word taken out. */
@@ -236,63 +217,6 @@ export interface BrandFontFile {
   name: string;
 }
 
-const num = (...v: unknown[]): number | undefined => {
-  for (const x of v) {
-    const n = typeof x === 'string' ? Number(x) : x;
-    if (typeof n === 'number' && Number.isFinite(n)) return n;
-  }
-  return undefined;
-};
-const str = (...v: unknown[]): string | undefined => {
-  for (const x of v) if (typeof x === 'string' && x.trim()) return x.trim();
-  return undefined;
-};
-
-/**
- * Ideogram returns a text block under a few different field names depending on the route, so each
- * one is read through its aliases rather than assumed. A block without a box is dropped: a position
- * we had to invent is exactly the guesswork this engine exists to remove.
- */
-function readBlock(b: any, imgW: number, imgH: number): MeasuredText | null {
-  if (!b || typeof b !== 'object') return null;
-  const box = b.bbox || b.box || b.bounding_box || b;
-  let x = num(box.x, box.left, box.x0, box.min_x);
-  let y = num(box.y, box.top, box.y0, box.min_y);
-  let w = num(box.width, box.w, box.x1 !== undefined && box.x0 !== undefined ? Number(box.x1) - Number(box.x0) : undefined);
-  let h = num(box.height, box.h, box.y1 !== undefined && box.y0 !== undefined ? Number(box.y1) - Number(box.y0) : undefined);
-  if (x === undefined || y === undefined || w === undefined || h === undefined) return null;
-  // Normalised coordinates (0..1) come back from some routes; scale them to the picture.
-  if (w <= 1 && h <= 1 && x <= 1 && y <= 1) {
-    x *= imgW;
-    y *= imgH;
-    w *= imgW;
-    h *= imgH;
-  }
-  const text = str(b.text, b.content, b.value) || '';
-  const size = num(b.font_size, b.fontSize, b.size) ?? h * 0.8;
-  const lh = num(b.line_height, b.lineHeight);
-  const alignRaw = (str(b.alignment, b.align, b.text_align) || 'left').toLowerCase();
-  const align = alignRaw.startsWith('cent') ? 'center' : alignRaw.startsWith('right') || alignRaw.startsWith('end') ? 'right' : 'left';
-  const fmt = b.formatting || {};
-  return {
-    text,
-    x,
-    y,
-    width: w,
-    height: h,
-    angle: num(b.angle, b.rotation, b.rotate) ?? 0,
-    align,
-    fontSize: size,
-    // Ideogram may give line height in pixels or as a multiple; normalise to a multiple.
-    lineHeight: lh === undefined ? 1.2 : lh > 4 ? lh / Math.max(1, size) : lh,
-    color: str(b.color, b.fill, b.text_color),
-    bold: !!(fmt.bold ?? b.bold ?? /bold|black|heavy/i.test(str(b.font_weight, b.weight) || '')),
-    role: str(b.role, b.kind, b.type),
-    fontName: str(b.font_name, b.fontName, b.font),
-    fontAlternatives: Array.isArray(b.font_alternatives) ? b.font_alternatives.filter((s: unknown) => typeof s === 'string').slice(0, 8) : undefined
-  };
-}
-
 /**
  * Ideogram 3.0 Layerize Text: the poster with its words removed, and every line of type measured.
  * The brand's font files go in as candidates for the match; what it actually chose comes back on
@@ -302,20 +226,20 @@ export async function layerizeText(o: { image: Buffer; fonts?: BrandFontFile[]; 
   const meta = await sharp(o.image).metadata();
   const imgW = meta.width || 1024;
   const imgH = meta.height || 1280;
-  const input: Record<string, unknown> = { image_url: await dataUri(o.image, 2048), output_format: 'png' };
+  // The route takes a picture of at most 10 MB, so the poster goes in as a JPEG rather than as the
+  // PNG Seedream returned; nothing here depends on the alpha channel.
+  const jpeg = await sharp(o.image).jpeg({ quality: 92 }).toBuffer();
+  const input: Record<string, unknown> = { image_url: await dataUri(jpeg, 2048) };
   for (const f of o.fonts || []) {
-    if (!f?.url) continue;
-    input[`font_file_${f.slot}_url`] = f.url;
-    if (f.name) input[`font_name_${f.slot}`] = f.name;
+    // A file and a name for the same tier are refused: the file is what carries the brand's own
+    // typeface, so it wins and the name is only sent when there is no file to send.
+    if (f?.url) input[`font_file_${f.slot}_url`] = f.url;
+    else if (f?.name) input[`font_name_${f.slot}`] = f.name;
   }
   const { out, cost } = await logged<any>(o.userId, o.promptName, FAL_MODELS.layerize, input, 1, 0, 240000);
-  const baseFile = out.background || out.base_image || out.image || out.background_image || out.images?.[0];
-  const base = await fetchFalImage(baseFile);
-  const blocks: any[] = out.text_blocks || out.text_containers || out.containers || out.texts || out.blocks || [];
-  const texts = (Array.isArray(blocks) ? blocks : [])
-    .map((b) => readBlock(b, imgW, imgH))
-    .filter((t): t is MeasuredText => !!t && t.width > 2 && t.height > 2)
-    .sort((a, b) => b.fontSize - a.fontSize);
+  const base = await fetchFalImage(out.image || out.background || out.base_image || out.images?.[0]);
+  const blocks = out.text_containers || out.text_blocks || out.containers || out.texts || out.blocks || [];
+  const texts = readMeasuredText(blocks, imgW, imgH);
   return { base, texts, cost, raw: out };
 }
 

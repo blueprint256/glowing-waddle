@@ -58,7 +58,17 @@ Once per run, then once per option (`services/designPoster.ts`, `design/poster.t
 2. **The measurement.** **Ideogram 3.0 Layerize Text** on fal.ai hands back the poster with its
    words removed, plus every line of type as data: where it sits, how big, what colour, which role,
    its alignment and line spacing. The brand's own font files go in as candidates for the match
-   (`services/designFonts.ts`: the headline weight, a secondary heading, body, small print).
+   (`services/designFonts.ts`: the headline weight, a secondary heading, body, small print). A tier
+   takes a font file **or** a font name, never both: the route refuses a request that sends both,
+   so the file wins and the name is only sent when there is no file.
+
+   fal returns the measurement as "containers → items → spans" and documents none of the field
+   names inside, so `design/measuredText.ts` assumes none of them. It walks the answer and takes a
+   node as a measured line when it carries both text and a box, reading style from that node or
+   from the nearest descendant that states it, and it understands boxes given as x/y/width/height,
+   as opposite corners, and as shares of the picture. When it can read nothing, the answer's
+   **shape** — field names only, never a poster's words — is written to the usage log, so a route
+   that changes can be read and fixed rather than guessed at.
 3. **The scene, in code.** The text-free picture becomes the backdrop. Each piece of copy is matched
    to its measurement: the largest line is the headline, what sits above it the eyebrow, the largest
    line below it the supporting line, short factual lines the details, a short line low down the
