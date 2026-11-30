@@ -134,9 +134,10 @@ export interface Scene {
   copy: DesignText;
   /**
    * A soft shade over the backdrop so words read on it: what a designer does to a photograph, not
-   * a box dropped on top. `size` is how far across the poster it reaches (%), `amount` how dark.
+   * a box dropped on top. A band down the poster from `y` for `h` (% of the height), `amount` dark,
+   * fading out at both ends — so it works for words anywhere, not only against an edge.
    */
-  scrim?: { side: 'top' | 'bottom' | 'left' | 'right'; size: number; amount: number };
+  scrim?: { y: number; h: number; amount: number };
   /** A note for the person (a weekday that doesn't match its date…). */
   message?: string;
   /** How the poster improves on the concept (for the record and the review). */
@@ -397,10 +398,17 @@ export function sceneTemplate(scene: Scene, id: string, format: FormatId, photos
     css.push('.sc-art { position: absolute; inset: 0; }');
     if (scene.scrim) {
       const sc = scene.scrim;
-      const to = { bottom: 'to top', top: 'to bottom', left: 'to right', right: 'to left' }[sc.side];
-      const solid = Math.round(Math.max(4, sc.size * 0.42));
+      const a = Math.max(0, Math.min(0.9, sc.amount));
+      const top = Math.max(0, Math.min(100, sc.y));
+      const bottom = Math.max(top, Math.min(100, sc.y + sc.h));
+      // It fades in above the words and out below them, so the shade has no edge of its own.
+      const fade = Math.max(6, (bottom - top) * 0.5);
+      const stops: string[] = [];
+      if (top - fade > 0) stops.push(`rgba(0,0,0,0) ${(top - fade).toFixed(1)}%`);
+      stops.push(`rgba(0,0,0,${a}) ${top.toFixed(1)}%`, `rgba(0,0,0,${a}) ${bottom.toFixed(1)}%`);
+      if (bottom + fade < 100) stops.push(`rgba(0,0,0,0) ${(bottom + fade).toFixed(1)}%`);
       parts.push('<div class="sc-scrim" aria-hidden="true"></div>');
-      css.push(`.sc-scrim { position: absolute; inset: 0; background: linear-gradient(${to}, rgba(0,0,0,${sc.amount}) 0, rgba(0,0,0,${sc.amount}) ${solid}%, rgba(0,0,0,0) ${Math.round(sc.size)}%); pointer-events: none; }`);
+      css.push(`.sc-scrim { position: absolute; inset: 0; background: linear-gradient(to bottom, ${stops.join(', ')}); pointer-events: none; }`);
     }
   }
   else if (bd.kind === 'color') css.push(`#poster { background: ${colorVar(bd.color)}; }`);
@@ -731,18 +739,19 @@ export function repairScene(scene: Scene, issues: { level: string; code: string;
       // to shade underneath. The backdrop itself is shaded instead — the same move, over the whole
       // picture — and a hard panel stays what it always was: the last resort, off the artwork.
       if (next.backdrop.kind === 'art') {
-        const mid = t.box.y + t.box.h / 2;
-        const side = mid > 50 ? 'bottom' : 'top';
-        const reach = side === 'bottom' ? 100 - t.box.y : t.box.y + t.box.h;
-        const want = Math.max(30, Math.min(100, reach + 10));
-        if (!next.scrim) next.scrim = { side, size: want, amount: 0.5 };
-        else if (next.scrim.amount < 0.78) next.scrim = { side: next.scrim.side, size: Math.max(next.scrim.size, want), amount: Math.min(0.78, next.scrim.amount + 0.16) };
+        // The band covers the words wherever they are — an edge-to-middle wash can't darken type
+        // sitting half-way down a poster, which is where a good design often puts it.
+        const pad = 2.5;
+        const y = Math.max(0, t.box.y - pad);
+        const h = Math.min(100 - y, t.box.h + pad * 2);
+        if (!next.scrim) next.scrim = { y, h, amount: 0.55 };
         else {
-          t.color = 'paper';
-          changed = true;
-          continue;
+          const from = Math.min(next.scrim.y, y);
+          const to = Math.max(next.scrim.y + next.scrim.h, y + h);
+          next.scrim = { y: from, h: to - from, amount: Math.min(0.82, next.scrim.amount + 0.15) };
         }
         t.color = 'paper';
+        t.panel = 'none';
         changed = true;
         continue;
       }

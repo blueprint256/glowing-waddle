@@ -30,7 +30,9 @@ export const POSTER = { width: 1024, height: 1280, aspect: 1024 / 1280 } as cons
 export const RESERVED = {
   band: { x: 6, y: 85.5, w: 88, h: 10.5 },
   /** The share of the band the logo takes when partners share it with them. */
-  logoShare: 0.3
+  logoShare: 0.3,
+  /** Kept free above the band for the logo's own clear space, as a share of the band's height. */
+  clearSpace: 0.32
 } as const;
 
 // ------------------------------------------------------------------------------- the words first
@@ -457,11 +459,13 @@ export function measuredScene(a: MeasuredSceneAsk): Scene | null {
 
   // The reserved band: the real logo, and the partner strip beside it when there are partners.
   const band = RESERVED.band;
-  // A block may be measured above the band and still reach down into it, which puts words inside
-  // the logo's clear space. The band belongs to the logos, so words stop short of it.
+  // A block may be measured above the band and still reach down into it. The logo also keeps clear
+  // space around itself — a quarter of its own height — and words inside that fail the checks just
+  // as surely as words on top of it, so they stop short of the clear space, not of the logo.
+  const clear = band.h * RESERVED.clearSpace;
   for (const l of layers) {
     if (l.type !== 'text') continue;
-    const over = l.box.y + l.box.h - (band.y - 1.5);
+    const over = l.box.y + l.box.h - (band.y - clear);
     if (over > 0) l.box.h = Math.max(2, l.box.h - over);
   }
   const logoW = a.partners ? band.w * RESERVED.logoShare : Math.min(band.w, 38);

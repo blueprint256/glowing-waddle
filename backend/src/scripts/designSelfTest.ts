@@ -708,31 +708,32 @@ async function main() {
     );
   }
 
-  // Words that don't read on the artwork: the backdrop is shaded, the way a designer shades a
-  // photograph, rather than a panel being slabbed over the design the model drew.
+  // Words that don't read on the artwork: the backdrop is shaded under them, the way a designer
+  // shades a photograph, rather than a panel being slabbed over the design the model drew. The
+  // shade is a band covering the words, so it works half-way down a poster and not only at an edge.
   {
-    const art = (): Scene => ({
+    const art = (y: number): Scene => ({
       version: 2,
       aspect: A,
       backdrop: { kind: 'art' },
-      layers: [T('headline', { x: 6, y: 62, w: 80, h: 16 }, { color: 'paper' }), logo({ x: 6, y: 86, w: 30, h: 8 })],
+      layers: [T('headline', { x: 6, y, w: 80, h: 16 }, { color: 'paper' }), logo({ x: 6, y: 86, w: 30, h: 8 })],
       copy: { headline: 'Make something with AI' }
     });
-    const once = repairScene(art(), [{ level: 'error', code: 'contrast', key: 'headline' }])!;
-    const twice = repairScene(once, [{ level: 'error', code: 'contrast', key: 'headline' }])!;
-    const high = art();
-    (high.layers[0] as any).box = { x: 6, y: 8, w: 80, h: 16 };
-    const top = repairScene(high, [{ level: 'error', code: 'contrast', key: 'headline' }])!;
-    const flat = art();
+    const mid = repairScene(art(42), [{ level: 'error', code: 'contrast', key: 'headline' }])!;
+    const again = repairScene(mid, [{ level: 'error', code: 'contrast', key: 'headline' }])!;
+    const flat = art(42);
     flat.backdrop = { kind: 'color', color: 'paper' };
     const plain = repairScene(flat, [{ level: 'error', code: 'contrast', key: 'headline' }])!;
-    const tpl = sceneTemplate(once, 'scrim', 'portrait');
+    const tpl = sceneTemplate(mid, 'scrim', 'portrait');
     const head = (x: Scene) => x.layers.find((l) => l.type === 'text') as any;
     check(
-      once.scrim?.side === 'bottom' && (!head(once).panel || head(once).panel === 'none') && head(once).color === 'paper' &&
-        twice.scrim!.amount > once.scrim!.amount && top.scrim?.side === 'top' && !plain.scrim &&
-        /sc-scrim/.test(tpl.html) && /linear-gradient\(to top/.test(tpl.css) && tpl.html.indexOf('sc-art') < tpl.html.indexOf('sc-scrim'),
-      `words that don’t read get the artwork shaded under them, not a panel over it (${once.scrim!.amount} → ${twice.scrim!.amount})`
+      // The band covers the words, wherever down the poster they are.
+      !!mid.scrim && mid.scrim.y < 42 && mid.scrim.y + mid.scrim.h > 58 &&
+        (!head(mid).panel || head(mid).panel === 'none') && head(mid).color === 'paper' &&
+        again.scrim!.amount > mid.scrim!.amount && !plain.scrim &&
+        /sc-scrim/.test(tpl.html) && /linear-gradient\(to bottom/.test(tpl.css) && /rgba\(0,0,0,0\)/.test(tpl.css) &&
+        tpl.html.indexOf('sc-art') < tpl.html.indexOf('sc-scrim'),
+      `words that don’t read get the artwork shaded under them, not a panel over it (${mid.scrim!.y.toFixed(0)}–${(mid.scrim!.y + mid.scrim!.h).toFixed(0)}%, ${mid.scrim!.amount} → ${again.scrim!.amount})`
     );
   }
 
