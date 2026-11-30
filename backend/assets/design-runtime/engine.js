@@ -304,14 +304,16 @@
     if (declared === 'dark') return { lo: 0.02, hi: 0.04 };
     return { lo: paper === null ? 1 : paper, hi: paper === null ? 1 : paper };
   }
-  // Reads well at 4.5:1 (what brand guides ask for: the white version on colour), acceptable at
-  // 3:1 (WCAG's floor for graphics) when no version does better; below that, a plate.
+  // 3:1 is WCAG's floor for graphics, and a logo is a graphic: a version the brand actually supplied
+  // wins whenever it clears that floor. Pushing it to 4.5:1 — the bar for body text — is what makes
+  // a derived one-colour version beat the real artwork, and a mark stripped of its brand colour is
+  // not a better outcome than a mark at 3:1. Below the floor, the supplied version on a plate.
   function pickVersion(variants, ground) {
     var best = null, bestScore = -1;
     variants.forEach(function (v) {
       var well = readShare(v, ground, 4.5);
       var ok = readShare(v, ground, 3);
-      var score = (well >= 0.8 ? 20 : ok >= 0.8 ? 10 : 0) + (v.derived ? 0 : 3) + ok * 2 + (v.variant === 'color' ? 0.5 : 0);
+      var score = (v.derived ? 0 : 12) + (well >= 0.8 ? 10 : 0) + (ok >= 0.8 ? 8 : 0) + ok * 2 + (v.variant === 'color' ? 0.5 : 0);
       if (score > bestScore) { bestScore = score; best = { v: v, share: ok }; }
     });
     if (!best) return null;

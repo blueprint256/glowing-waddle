@@ -134,10 +134,11 @@ export interface Scene {
   copy: DesignText;
   /**
    * A soft shade over the backdrop so words read on it: what a designer does to a photograph, not
-   * a box dropped on top. A band down the poster from `y` for `h` (% of the height), `amount` dark,
-   * fading out at both ends — so it works for words anywhere, not only against an edge.
+   * a box dropped on top. It covers the words' own column (`x`, `w`) and their band down the
+   * poster (`y`, `h`), `amount` dark, fading out on every side — so it has no edge of its own and
+   * leaves the rest of the artwork alone.
    */
-  scrim?: { y: number; h: number; amount: number };
+  scrim?: { x: number; w: number; y: number; h: number; amount: number };
   /** A note for the person (a weekday that doesn't match its date…). */
   message?: string;
   /** How the poster improves on the concept (for the record and the review). */
@@ -399,16 +400,25 @@ export function sceneTemplate(scene: Scene, id: string, format: FormatId, photos
     if (scene.scrim) {
       const sc = scene.scrim;
       const a = Math.max(0, Math.min(0.9, sc.amount));
+      // The shade covers the words' own column, widened to fade out: a band straight across the
+      // poster would grey the artwork beside them, which is the opposite of what it is for.
+      const fadeX = Math.max(6, sc.w * 0.35);
+      const left = Math.max(0, sc.x - fadeX);
+      const right = Math.min(100, sc.x + sc.w + fadeX);
+      const span = Math.max(1, right - left);
+      const edge = Math.min(45, (fadeX / span) * 100);
       const top = Math.max(0, Math.min(100, sc.y));
       const bottom = Math.max(top, Math.min(100, sc.y + sc.h));
-      // It fades in above the words and out below them, so the shade has no edge of its own.
-      const fade = Math.max(6, (bottom - top) * 0.5);
+      const fadeY = Math.max(6, (bottom - top) * 0.5);
       const stops: string[] = [];
-      if (top - fade > 0) stops.push(`rgba(0,0,0,0) ${(top - fade).toFixed(1)}%`);
+      if (top - fadeY > 0) stops.push(`rgba(0,0,0,0) ${(top - fadeY).toFixed(1)}%`);
       stops.push(`rgba(0,0,0,${a}) ${top.toFixed(1)}%`, `rgba(0,0,0,${a}) ${bottom.toFixed(1)}%`);
-      if (bottom + fade < 100) stops.push(`rgba(0,0,0,0) ${(bottom + fade).toFixed(1)}%`);
+      if (bottom + fadeY < 100) stops.push(`rgba(0,0,0,0) ${(bottom + fadeY).toFixed(1)}%`);
+      const mask = `linear-gradient(to right, transparent 0, #000 ${edge.toFixed(1)}%, #000 ${(100 - edge).toFixed(1)}%, transparent 100%)`;
       parts.push('<div class="sc-scrim" aria-hidden="true"></div>');
-      css.push(`.sc-scrim { position: absolute; inset: 0; background: linear-gradient(to bottom, ${stops.join(', ')}); pointer-events: none; }`);
+      css.push(
+        `.sc-scrim { position: absolute; left: ${left.toFixed(1)}%; width: ${span.toFixed(1)}%; top: 0; bottom: 0; background: linear-gradient(to bottom, ${stops.join(', ')}); -webkit-mask-image: ${mask}; mask-image: ${mask}; pointer-events: none; }`
+      );
     }
   }
   else if (bd.kind === 'color') css.push(`#poster { background: ${colorVar(bd.color)}; }`);
@@ -744,11 +754,15 @@ export function repairScene(scene: Scene, issues: { level: string; code: string;
         const pad = 2.5;
         const y = Math.max(0, t.box.y - pad);
         const h = Math.min(100 - y, t.box.h + pad * 2);
-        if (!next.scrim) next.scrim = { y, h, amount: 0.55 };
+        const x = Math.max(0, t.box.x - pad);
+        const w = Math.min(100 - x, t.box.w + pad * 2);
+        if (!next.scrim) next.scrim = { x, w, y, h, amount: 0.55 };
         else {
           const from = Math.min(next.scrim.y, y);
           const to = Math.max(next.scrim.y + next.scrim.h, y + h);
-          next.scrim = { y: from, h: to - from, amount: Math.min(0.82, next.scrim.amount + 0.15) };
+          const l = Math.min(next.scrim.x, x);
+          const r = Math.max(next.scrim.x + next.scrim.w, x + w);
+          next.scrim = { x: l, w: r - l, y: from, h: to - from, amount: Math.min(0.82, next.scrim.amount + 0.15) };
         }
         t.color = 'paper';
         t.panel = 'none';

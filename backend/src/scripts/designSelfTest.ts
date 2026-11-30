@@ -729,9 +729,12 @@ async function main() {
     check(
       // The band covers the words, wherever down the poster they are.
       !!mid.scrim && mid.scrim.y < 42 && mid.scrim.y + mid.scrim.h > 58 &&
+        // It covers the words' own column, not the whole width: a band straight across would grey
+        // the artwork beside them, which is the opposite of what it is for.
+        mid.scrim.x < 6 && mid.scrim.x + mid.scrim.w < 92 &&
         (!head(mid).panel || head(mid).panel === 'none') && head(mid).color === 'paper' &&
         again.scrim!.amount > mid.scrim!.amount && !plain.scrim &&
-        /sc-scrim/.test(tpl.html) && /linear-gradient\(to bottom/.test(tpl.css) && /rgba\(0,0,0,0\)/.test(tpl.css) &&
+        /sc-scrim/.test(tpl.html) && /linear-gradient\(to bottom/.test(tpl.css) && /rgba\(0,0,0,0\)/.test(tpl.css) && /mask-image/.test(tpl.css) &&
         tpl.html.indexOf('sc-art') < tpl.html.indexOf('sc-scrim'),
       `words that don’t read get the artwork shaded under them, not a panel over it (${mid.scrim!.y.toFixed(0)}–${(mid.scrim!.y + mid.scrim!.h).toFixed(0)}%, ${mid.scrim!.amount} → ${again.scrim!.amount})`
     );
