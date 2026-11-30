@@ -98,6 +98,10 @@ export interface TextLayer {
   lineHeight?: number;
   /** Turned by this many degrees, as measured. */
   angle?: number;
+  /** Letter spacing as a share of the font size, as measured. */
+  tracking?: number;
+  /** Set at less than full strength, as measured. */
+  opacity?: number;
 }
 
 export interface LogoLayer {
@@ -438,7 +442,11 @@ export function sceneTemplate(scene: Scene, id: string, format: FormatId, photos
       // Turned type: the box stops clipping, because a rotated box's upright bounding rectangle
       // always overhangs its parent's and would read as overflow when nothing is actually cut.
       const turn = layer.angle ? `transform: rotate(${Math.round(layer.angle * 10) / 10}deg); overflow: visible;` : '';
-      css.push(`.${c} { ${boxCss(b)} align-items: ${align}; text-align: ${layer.align}; ${pad} ${panel} ${radius} ${tone} ${font} ${weight} ${turn} ${layer.upper ? 'text-transform: uppercase; letter-spacing: 0.04em;' : ''} }`);
+      // Tracking as it was drawn. A line set wide open is a different line from the same words set
+      // tight, and throwing the spacing away is half of what makes a rebuilt poster look flat.
+      const track = layer.tracking !== undefined ? `letter-spacing: ${layer.tracking.toFixed(3)}em;` : layer.upper ? 'letter-spacing: 0.04em;' : '';
+      const fade = layer.opacity !== undefined && layer.opacity < 1 ? `opacity: ${layer.opacity.toFixed(2)};` : '';
+      css.push(`.${c} { ${boxCss(b)} align-items: ${align}; text-align: ${layer.align}; ${pad} ${panel} ${radius} ${tone} ${font} ${weight} ${turn} ${track} ${fade} ${layer.upper ? 'text-transform: uppercase;' : ''} }`);
       // A phrase the words mark with *stars*: the design's second colour, never italic.
       if (layer.emphasis) css.push(`.${c} em { font-style: normal; color: ${colorVar(layer.emphasis)}; }`);
       const toneAttr = layer.color === 'auto' ? ` data-tone="auto" data-key="${layer.role}"` : '';

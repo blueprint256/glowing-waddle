@@ -111,72 +111,136 @@ export interface PosterAsk {
   inventPhoto?: boolean;
   /** Whether a partner strip has to share the reserved band with the logo. */
   partners: number;
-  /** A one-line nudge so several options from one brief don't arrive alike. */
-  variation?: string;
+  /** The composed direction for this option, written out (DIRECTION below). */
+  direction?: string;
 }
 
-const detailWords = (copy: DesignText): string => (copy.details || []).map((d) => d.text).filter(Boolean).join(' · ');
-
 /**
- * What Seedream is asked for. The real words are in the prompt, so the model composes around the
- * headline it will actually carry; and it is told to draw no logo at all, because the logo is a
- * trademark and a model's version of one is always close and wrong.
+ * Where a poster's look comes from.
+ *
+ * A design brief is not a list of constraints. The first version of this prompt was one — set these
+ * words, use these colours, leave this strip clear — and it got back what a spec sheet deserves: a
+ * photograph with words beside it. What a studio works from is intent: an approach, a way of
+ * setting the type, something to do with the picture, a surface, a structure, an accent. So a
+ * direction is composed one axis at a time and the brief is written around it.
+ *
+ * Nothing here describes a layout. Every line is a decision a designer would make and then work out
+ * for themselves, which is what keeps the variety wide and the result still professional. Six axes,
+ * a hundred thousand combinations: no two runs start from the same idea.
  */
+export const DIRECTION: Record<string, string[]> = {
+  approach: [
+    'an editorial magazine spread — considered, confident, the sort of page you would find in a good weekend supplement',
+    'Swiss international style — a hard grid, immaculate spacing, nothing decorative',
+    'a bold brutalist poster — heavy type, flat colour, no softening anywhere',
+    'cut-paper collage — torn and layered shapes with real depth between them',
+    'a retro print piece — two-colour risograph, slight misregistration, visible ink',
+    'high-fashion minimalism — enormous space, small precise type, one striking image',
+    'an expressive type poster where the lettering itself is the artwork',
+    'documentary photography led, the way a good charity annual report looks',
+    'constructivist — strong diagonals, geometric blocks, revolutionary poster energy',
+    'warm and hand-made — the feel of something printed by people who care about it'
+  ],
+  type: [
+    'set the headline enormous, filling most of the poster',
+    'set everything small and precise, and let the space carry it',
+    'stack the lines tight with almost no leading, as one solid block of type',
+    'run the headline on a strong diagonal',
+    'let the headline overlap the photograph and sit partly in front of it',
+    'mix scales hard inside the headline — one word far larger than the rest',
+    'open the tracking right up on the small lines so they read as a rule across the page',
+    'let the headline break out past the edge of the poster'
+  ],
+  photo: [
+    'cut the subject out and float it free on the colour',
+    'let the photograph bleed off two edges',
+    'hold the photograph in a hard geometric crop — a circle, an arch, a tall column',
+    'treat the photograph as a duotone in the brand colours',
+    'crop in very close, so the subject is abstract before it is recognisable',
+    'keep the photograph small and precise in a great deal of space',
+    'let the photograph fill the poster and sit the type on a quiet part of it'
+  ],
+  surface: [
+    'clean flat colour, no texture at all',
+    'the grain of uncoated paper',
+    'a visible halftone dot',
+    'a soft gradient moving through two of the brand colours',
+    'the slight texture of printed ink',
+    'a fine grain over everything, like film'
+  ],
+  structure: [
+    'strongly asymmetric, weighted into one corner',
+    'centred and symmetrical, and confident about it',
+    'a strict grid, broken once, deliberately',
+    'built on a single diagonal axis',
+    'edge-to-edge horizontal bands',
+    'one off-centre focal point with everything else held back'
+  ],
+  accent: [
+    'one unexpected colour, used once and deliberately',
+    'a system of thin rules organising the page',
+    'an oversized piece of punctuation as a graphic element',
+    'a circular badge or seal, set at an angle',
+    'a small motif repeated across the design',
+    'nothing decorative at all — the space and the type do the work'
+  ]
+};
+
+export type Direction = Record<string, string>;
+
+export function composeDirection(rand: () => number = Math.random): Direction {
+  const out: Direction = {};
+  for (const [axis, list] of Object.entries(DIRECTION)) out[axis] = list[Math.floor(rand() * list.length) % list.length];
+  return out;
+}
+
+export const directionText = (d: Direction): string =>
+  [`Approach: ${d.approach}.`, `Type: ${d.type}.`, `The photograph: ${d.photo}.`, `Surface: ${d.surface}.`, `Structure: ${d.structure}.`, `Accent: ${d.accent}.`].join('\n  ');
+
+/** A short name for the option, taken from its approach. */
+export const directionName = (d: Direction): string => d.approach.split('—')[0].trim();
+
 export function posterPrompt(a: PosterAsk): string {
   const plain = (s?: string) => (s || '').replace(/\*/g, '').trim();
-  const lines: string[] = [
-    `Design a finished 4:5 portrait social media poster for ${a.brandName || 'an organisation'}${a.sector ? ` (${a.sector})` : ''}.`,
-    `Set this exact text on it, nothing else:`,
-    `  Headline: "${plain(a.copy.headline)}"`
-  ];
-  if (a.copy.eyebrow) lines.push(`  Small line above the headline: "${plain(a.copy.eyebrow)}"`);
-  if (a.copy.subhead) lines.push(`  Supporting line: "${plain(a.copy.subhead)}"`);
-  if (a.copy.details?.length) lines.push(`  Detail lines, separately: ${(a.copy.details || []).map((d) => `"${d.text}"`).join(', ')}`);
-  if (a.copy.cta) lines.push(`  A call-to-action button reading: "${plain(a.copy.cta)}"`);
-  lines.push(
-    `Spell every word exactly as written. Give each of those a clear place in the composition, with real typographic hierarchy — the headline large and dominant, the details quiet and legible.`,
-    `Colours: build the poster in ${[a.colors.primary, a.colors.secondary, a.colors.accent].join(', ')}, with ${a.colors.paper} and ${a.colors.ink} for light and dark. Use them as a designer would — flat colour fields, a confident accent — not as a gradient wash over everything.${a.mood ? ` Mood: ${a.mood}.` : ''}`
-  );
-  if (a.photos) {
-    lines.push(
-      `The ${a.photos > 1 ? `${a.photos} attached photographs are` : 'attached photograph is'} the real photography for this poster. Keep the people in ${a.photos > 1 ? 'them' : 'it'} recognisably themselves — the same faces, the same number of people — and compose with ${a.photos > 1 ? 'them' : 'it'} freely: crop, scale, cut into a shape, let someone overlap an edge, drop the background out, fade into a colour field. You decide what the photography does in the design.`
-    );
-  } else if (a.inventPhoto) {
-    lines.push(
-      `No photograph is supplied: invent the photography this poster needs and draw it yourself — real, warm, documentary photography of the people and place the brief describes, not illustration and not stock-library posing. Compose the poster around it as you would around a commissioned shoot.`
-    );
-  } else {
-    lines.push(`There is no photograph. Build it from type, colour and graphic form — no people, no faces.`);
-  }
-  lines.push(
-    `Leave the bottom ${Math.round(100 - RESERVED.band.y)}% of the poster calm and uncluttered: a plain colour field with no text, no graphic detail and no imagery${a.partners ? `, wide enough for a logo and a row of ${a.partners} partner logos` : ', wide enough for a logo'}.`,
-    `Draw no logo, emblem, wordmark, badge, seal, monogram, app icon or placeholder box for one, anywhere on the poster — the real logo files are added afterwards. No watermark, no signature, no mock-up frame, no border around the poster, no other organisation's branding.`,
-    `Avoid template clichés: no corner swooshes, no wavy stripes along the foot, no lens flare, and never a plain rectangle of photograph beside a plain rectangle of colour with the words stacked in the middle.`,
-    a.variation ? `For this version: ${a.variation}` : '',
-    `Make it look like the work of a good studio: one strong idea, generous margins, nothing floating unresolved.`
-  );
-  return lines.filter(Boolean).join('\n');
+  const words: string[] = [`  Headline: "${plain(a.copy.headline)}"`];
+  if (a.copy.eyebrow) words.push(`  A small line above it: "${plain(a.copy.eyebrow)}"`);
+  if (a.copy.subhead) words.push(`  A supporting line: "${plain(a.copy.subhead)}"`);
+  if (a.copy.details?.length) words.push(`  These facts, each set on its own: ${(a.copy.details || []).map((d) => `"${d.text}"`).join(', ')}`);
+  if (a.copy.cta) words.push(`  A call to action: "${plain(a.copy.cta)}"`);
+
+  const photo = a.photos
+    ? `The ${a.photos > 1 ? `${a.photos} attached photographs are` : 'attached photograph is'} the real photography for this piece. The people in ${a.photos > 1 ? 'them' : 'it'} must stay recognisably themselves — the same faces, the same number of people — but everything else about how ${a.photos > 1 ? 'they are' : 'it is'} used is yours to decide.`
+    : a.inventPhoto
+      ? 'No photograph is supplied: shoot it yourself. Real, warm, documentary photography of the people and the place the brief describes — not illustration, not stock-library posing.'
+      : 'There is no photograph. Build it from type, colour and graphic form alone — no people, no faces.';
+
+  return [
+    `You are the art director at a design studio. Design a 4:5 portrait poster for ${a.brandName || 'an organisation'}${a.sector ? `, ${a.sector}` : ''}.`,
+    '',
+    'THE DIRECTION FOR THIS ONE',
+    `  ${a.direction || 'Your own call — take a real position and commit to it.'}`,
+    '',
+    'THE WORDS — set these exactly, and nothing else:',
+    ...words,
+    '  Spell every word as written. The hierarchy between them is yours: decide what dominates and what recedes, and set the type like a designer rather than filling in fields.',
+    '',
+    'THE PALETTE',
+    `  ${[a.colors.primary, a.colors.secondary, a.colors.accent].join(', ')}, with ${a.colors.paper} and ${a.colors.ink} for light and dark.${a.mood ? ` The mood is ${a.mood}.` : ''}`,
+    '  Use them as a designer uses a palette: one colour can carry the whole poster and another appear once. Do not spread them evenly, and do not wash a gradient of all of them over everything.',
+    '',
+    'THE PHOTOGRAPHY',
+    `  ${photo}`,
+    '',
+    'WHAT TO LEAVE ROOM FOR',
+    `  The real logo${a.partners ? ` and a row of ${a.partners} partner logos are` : ' is'} placed on top afterwards, along the foot of the poster. Compose so that band settles: the background, a colour field or a shape may run through it, but keep it free of words and of fine detail so a logo dropped there reads cleanly.`,
+    '  Draw no logo, emblem, wordmark, badge, seal, monogram or placeholder box for one, anywhere. No watermark, no signature, no mock-up frame, no border around the poster, no other organisation’s branding.',
+    '',
+    'THE STANDARD',
+    '  This will be set beside work from a professional studio and has to hold its own. One strong idea, carried all the way through. Real tension between the elements — scale against scale, dense against empty. Margins and spacing that look decided rather than defaulted.',
+    '  What fails: a rectangle of photograph beside a rectangle of colour with the words stacked down the middle. Anything that looks like a slide, a template or a social media kit. Corner swooshes, wavy stripes along the foot, a drop shadow on everything, lens flare, evenly spaced centred text.',
+    '  Be ambitious. A safe poster is a failed poster here.'
+  ].join('\n');
 }
-
-/**
- * A nudge per option so a brief run twice doesn't come back twice the same. These are not templates
- * and not a style list: each names one decision and leaves every other to the model, which is what
- * keeps the variety wide and the result still professional.
- */
-export const VARIATIONS: string[] = [
-  'let the photography dominate, with the type held tight in one corner',
-  'make the type the design — very large headline, photography reduced to a supporting shape',
-  'build it on a single bold diagonal',
-  'use a wide flat colour field with the photography cut into a simple geometric shape',
-  'stack the composition in clear horizontal bands',
-  'let a person break out past the edge of the shape holding them',
-  'go almost monochrome in one brand colour, with the accent used once and deliberately',
-  'use generous empty space and set everything small and precise',
-  'frame the subject in an arch or a circle, centred and symmetrical',
-  'crop the photography very close and run the headline across it'
-];
-
-export const variationFor = (i: number, rand: () => number = Math.random): string => VARIATIONS[Math.floor(rand() * VARIATIONS.length + i) % VARIATIONS.length];
 
 // -------------------------------------------------------------------------------- brand colours
 
@@ -367,7 +431,9 @@ export function measuredScene(a: MeasuredSceneAsk): Scene | null {
       box: p.box,
       align: p.m.align,
       color: snapColor(p.m.color, kit),
-      upper: role === 'eyebrow' || role === 'cta',
+      // Capitals as the design set them, not as a rule of ours: forcing them on a line the model
+      // set in sentence case is one more way a rebuilt poster stops looking designed.
+      upper: p.m.upper ?? (role === 'eyebrow' || role === 'cta'),
       weight: role === 'headline' ? (p.m.bold ? 'black' : 'bold') : p.m.bold ? 'bold' : 'regular',
       font: faceFor(role),
       // How many lines the measured block actually ran to, worked out in the picture's own pixels so
@@ -378,17 +444,14 @@ export function measuredScene(a: MeasuredSceneAsk): Scene | null {
       // The size Seedream set it at, in hundredths of the poster's short side — the renderer takes
       // this as the ceiling and only comes down from it if the brand's own face needs the room.
       size: (p.m.fontSize / short) * 100,
-      lineHeight: p.m.lineHeight
+      lineHeight: p.m.lineHeight,
+      tracking: p.m.tracking,
+      opacity: p.m.opacity
     };
     if (p.m.angle && Math.abs(p.m.angle) > 1.5) layer.angle = Math.max(-30, Math.min(30, p.m.angle));
     if (role === 'headline' && emphasis) layer.emphasis = layer.color === 'accent' ? 'paper' : 'accent';
-    // A button is a shape with words in it; the measurement gives the words, so the shape is ours.
-    if (role === 'cta') {
-      layer.panel = layer.color === 'paper' ? 'primary' : 'paper';
-      layer.panelOpacity = 1;
-      layer.radius = 50;
-      layer.color = layer.panel === 'paper' ? 'ink' : 'paper';
-    }
+    // No panel is drawn behind a button. The shape the model drew it on is part of the picture the
+    // words were lifted out of, so it is still there: drawing another one puts a slab on top of it.
     layers.push(layer);
   }
 

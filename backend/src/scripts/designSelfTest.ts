@@ -24,7 +24,7 @@ import { callClaudeTool } from '../design/claude';
 import { copyWithoutAI, factsInBrief, voiceText } from '../design/brief';
 import { FONT_DIR, fontFormatOf, fontStack, customFontFaceCss } from '../design/fonts';
 import { buildPage } from '../design/page';
-import { COPY_TOOL, RESERVED, copyPrompt, brandFontShare, measuredScene, posterPrompt, snapColor, variationFor } from '../design/poster';
+import { COPY_TOOL, DIRECTION, RESERVED, composeDirection, copyPrompt, directionText, brandFontShare, measuredScene, posterPrompt, snapColor } from '../design/poster';
 import { FAL_MODELS, FAL_PRICES, seedreamSize } from '../services/falService';
 import { htmlSkeleton, readMeasuredText, readOverlayHtml, shapeOf, type MeasuredText } from '../design/measuredText';
 import { IMAGE_USAGE_MODEL_PATTERN, resolveImageModel } from '../lib/imageModels';
@@ -348,28 +348,26 @@ async function main() {
     check(head.box.x >= 65, `words are moved clear of a photo's edge (x ${head.box.x})`);
   }
 
-  // The design ask: the real words go to the image model, the foot is reserved, no logo is drawn,
-  // and no two options start from the same direction.
+  // The design ask: a brief with a direction composed for this one poster, the real words, a foot
+  // left for the real logos, and no logo drawn. A spec sheet gets a spec sheet's design back.
   {
     const copy: DesignText = { eyebrow: 'Free clinic', headline: 'Healthy *mothers*', subhead: 'Antenatal care for every mother', details: [{ kind: 'date', text: 'Sat 14 Dec' }], cta: 'Come along' };
-    const prompt = posterPrompt({
-      copy,
-      brandName: 'Rotaract Kampala',
-      colors: brandColors(kit),
-      photos: 1,
-      partners: 3
-    });
-    const variations = new Set(Array.from({ length: 10 }, (_, i) => variationFor(i, () => 0.5))).size;
+    const direction = directionText(composeDirection());
+    const prompt = posterPrompt({ copy, brandName: 'Rotaract Kampala', colors: brandColors(kit), photos: 1, partners: 3, direction });
     const noPhoto = posterPrompt({ copy, brandName: 'X', colors: brandColors(kit), photos: 0, partners: 0 });
     const invented = posterPrompt({ copy, brandName: 'X', colors: brandColors(kit), photos: 0, partners: 0, inventPhoto: true });
+    // A thousand draws: every axis should be exercised, and two runs should not start alike.
+    const draws = Array.from({ length: 1000 }, () => composeDirection());
+    const distinct = new Set(draws.map((d) => Object.values(d).join('|'))).size;
+    const everyOption = Object.entries(DIRECTION).every(([axis, list]) => new Set(draws.map((d) => d[axis])).size === list.length);
     check(
       // The headline reaches the model without its *stars*, which are ours to colour, not its to draw.
       prompt.includes('"Healthy mothers"') && !prompt.includes('*mothers*') &&
-        prompt.includes('Sat 14 Dec') && prompt.includes('Draw no logo') && prompt.includes('calm and uncluttered') &&
-        prompt.includes(kit.colors.primary.hex) && prompt.includes('3 partner logos') &&
-        noPhoto.includes('no people, no faces') && invented.includes('invent the photography') &&
-        variations >= 8,
-      `the design ask carries the real words, reserves the foot and forbids a drawn logo (${variations}/10 directions differ)`
+        prompt.includes('Sat 14 Dec') && prompt.includes('Draw no logo') && prompt.includes('Approach:') &&
+        prompt.includes(kit.colors.primary.hex) && prompt.includes('3 partner logos') && prompt.includes('A safe poster is a failed poster') &&
+        noPhoto.includes('no people, no faces') && invented.includes('shoot it yourself') &&
+        distinct > 980 && everyOption,
+      `the brief carries the real words, a composed direction and the standard to meet (${distinct}/1000 directions distinct)`
     );
   }
 
@@ -568,6 +566,33 @@ async function main() {
         by('headline').box.h > 20 && by('subhead').box.y > by('headline').box.y + by('headline').box.h - 1 &&
         deepest <= RESERVED.band.y - 1.4,
       `a headline's lines make one headline (${by('headline')?.size.toFixed(1)} against a subhead of ${by('subhead')?.size.toFixed(1)}), and words stop short of the logo band (${deepest.toFixed(1)}%)`
+    );
+  }
+
+  // Tracking, capitals and strength are as much of the type as the size is. Dropping them is what
+  // turns a line the model drew into a flat one, and it is half of why a rebuilt poster looks
+  // mechanical next to the design it came from.
+  {
+    const mt = (text: string, x: number, y: number, w: number, h: number, size: number, extra: Partial<MeasuredText> = {}): MeasuredText =>
+      ({ text, x, y, width: w, height: h, angle: 0, align: 'left', fontSize: size, lineHeight: 1.2, ...extra }) as MeasuredText;
+    const sc = measuredScene({
+      texts: [
+        mt('FOR SMALL BUSINESS OWNERS', 80, 300, 500, 30, 26, { tier: 'small', tracking: 0.282, upper: true, color: '#ffffff' }),
+        mt('Coffee & Cake Morning', 80, 360, 850, 200, 120, { tier: 'h1', bold: true, color: '#ffffff' }),
+        mt('Free entry', 80, 700, 400, 40, 30, { tier: 'body', opacity: 0.7, color: '#ffffff' })
+      ],
+      imageWidth: 1024,
+      imageHeight: 1280,
+      copy: { eyebrow: 'For small business owners', headline: 'Coffee & Cake Morning', subhead: 'Free entry' },
+      kit,
+      partners: 0
+    });
+    const by = (r: string) => (sc?.layers || []).find((l: any) => l.role === r) as any;
+    const css = sceneTemplate(sc!, 'type', 'portrait').css;
+    check(
+      Math.abs(by('eyebrow').tracking - 0.282) < 0.001 && by('eyebrow').upper === true && by('subhead').opacity === 0.7 &&
+        /letter-spacing: 0\.282em/.test(css) && /opacity: 0\.70/.test(css),
+      'tracking, capitals and strength reach the poster as they were drawn'
     );
   }
 

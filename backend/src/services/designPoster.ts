@@ -4,7 +4,7 @@ import { uploadBufferToS3 } from '../utils/s3Service';
 import { callClaudeTool, DESIGN_MODELS } from '../design/claude';
 import { brandText, copyWithoutAI } from '../design/brief';
 import { cleanCopy, sceneDoc, sceneTemplate, separateText, keepGutters, brandColors, type SceneDoc } from '../design/scene';
-import { COPY_SYSTEM, COPY_TOOL, POSTER, copyPrompt, measuredScene, posterPrompt, variationFor, brandFontShare } from '../design/poster';
+import { COPY_SYSTEM, COPY_TOOL, POSTER, composeDirection, copyPrompt, directionName, directionText, measuredScene, posterPrompt, brandFontShare } from '../design/poster';
 import { brandFamilyNames, brandFontFiles } from './designFonts';
 import { FAL_MODELS, FAL_PRICES, layerizeText, seedreamPoster, shapeOf, type BrandFontFile } from './falService';
 import type { BrandKit, DesignTemplate, DesignText, FormatId, PhotoSlot, SponsorSlot } from '../design/types';
@@ -128,7 +128,9 @@ interface OneAsk {
 /** One option: designed, measured, and set in the brand's own type. Null when a step fails. */
 async function onePoster(a: OneAsk): Promise<PosterOption | null> {
   const { input, copy } = a;
-  const variation = variationFor(a.index);
+  // A direction composed for this option: an approach, a way with the type, something to do with
+  // the photograph, a surface, a structure, an accent (design/poster.ts › DIRECTION).
+  const direction = composeDirection();
   let cost = 0;
 
   // 1) The design.
@@ -144,7 +146,7 @@ async function onePoster(a: OneAsk): Promise<PosterOption | null> {
         photos: a.refs.length,
         inventPhoto: !a.refs.length && !!input.inventPhoto,
         partners: input.sponsors.length,
-        variation: input.note ? `${input.note} ${variation}` : variation
+        direction: input.note ? `${input.note}\n  ${directionText(direction)}` : directionText(direction)
       }),
       width: POSTER.width,
       height: POSTER.height,
@@ -237,7 +239,7 @@ async function onePoster(a: OneAsk): Promise<PosterOption | null> {
     true,
     `brand face: ${match} · lines: ${sizes} · shape: ${shapeOf(measured.raw)} · style: ${measured.styleHtml}`.slice(0, 1900)
   );
-  return { doc, design: sceneTemplate(scene, id, input.format, doc.photos), why: variation, conceptUrl, cost, brandFonts };
+  return { doc, design: sceneTemplate(scene, id, input.format, doc.photos), why: directionName(direction), conceptUrl, cost, brandFonts };
 }
 
 /**

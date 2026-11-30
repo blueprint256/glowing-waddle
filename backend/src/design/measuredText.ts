@@ -33,6 +33,12 @@ export interface MeasuredText {
   fontName?: string;
   /** Which of the font slots we supplied this line was set in ("h1", "h2", "body", "small"). */
   tier?: 'h1' | 'h2' | 'body' | 'small';
+  /** Letter spacing as a share of the font size, as it was set. */
+  tracking?: number;
+  /** The line was set in capitals. */
+  upper?: boolean;
+  /** Set at less than full strength. */
+  opacity?: number;
   fontAlternatives?: string[];
 }
 
@@ -294,6 +300,14 @@ function overlayLines(html: string): { lines: Line[]; width: number; height: num
     const lh = px(css(style, 'line-height'));
     const alignRaw = (css(style, 'text-align') || 'left').toLowerCase();
     const weight = px(css(style, 'font-weight')) ?? 400;
+    // Tracking, capitals and strength are as much of the type as the size is, and dropping them is
+    // what turns a drawn line into a flat one. Spacing is kept as a share of the size, so it holds
+    // when the words are set again at a size of their own.
+    const spacingRaw = css(style, 'letter-spacing');
+    const spacing = px(spacingRaw);
+    const tracking = spacing === undefined ? undefined : /em\s*$/i.test(spacingRaw || '') ? spacing : spacing / size;
+    const transform = (css(style, 'text-transform') || '').toLowerCase();
+    const opacity = px(css(style, 'opacity'));
     const text = inner
       .replace(/<[^>]*>/g, ' ')
       .replace(/&amp;/gi, '&')
@@ -314,6 +328,9 @@ function overlayLines(html: string): { lines: Line[]; width: number; height: num
       bold: weight >= 600,
       tier: TIERS[family],
       fontName: family || undefined,
+      tracking: tracking !== undefined && Math.abs(tracking) < 1 ? tracking : undefined,
+      upper: transform === 'uppercase',
+      opacity: opacity !== undefined && opacity > 0 && opacity < 1 ? opacity : undefined,
       weight
     });
   }
