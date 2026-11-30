@@ -26,12 +26,13 @@ import { FONT_DIR, fontFormatOf, fontStack, customFontFaceCss } from '../design/
 import { buildPage } from '../design/page';
 import { COPY_TOOL, copyPrompt, brandFontShare, measuredScene, posterPrompt, snapColor, variationFor } from '../design/poster';
 import { FAL_MODELS, FAL_PRICES, seedreamSize } from '../services/falService';
-import { readMeasuredText, shapeOf, type MeasuredText } from '../design/measuredText';
+import { htmlSkeleton, readMeasuredText, shapeOf, type MeasuredText } from '../design/measuredText';
 import { IMAGE_USAGE_MODEL_PATTERN, resolveImageModel } from '../lib/imageModels';
 import {
   brandColors,
   cleanCopy,
   coverFrame,
+  unescapeText,
   fallbackScene,
   keepGutters,
   placeFromCrop,
@@ -490,10 +491,29 @@ async function main() {
       [{ fontName: 'Open Sans' } as MeasuredText, { fontName: 'OpenSans-Bold' } as MeasuredText, { fontName: 'Helvetica Neue' } as MeasuredText],
       ['Open Sans']
     );
+    // A measurement that names no face at all is unknown, not nought: the two must never be
+    // reported as the same thing, or an unknowable match reads as the brand font losing.
+    const unknown = brandFontShare([{ fontSize: 40 } as MeasuredText, { fontSize: 20 } as MeasuredText], ['Open Sans']);
     check(
-      near === 'primary' && exactAccent === 'accent' && far === 'auto' && none === 'auto' && Math.abs(share - 2 / 3) < 0.01,
-      `measured colours snap to the brand (${near}, ${exactAccent}, ${far}); brand type match ${Math.round(share * 100)}%`
+      near === 'primary' && exactAccent === 'accent' && far === 'auto' && none === 'auto' && share !== null && Math.abs(share - 2 / 3) < 0.01 && unknown === null,
+      `measured colours snap to the brand (${near}, ${exactAccent}, ${far}); brand type match ${share === null ? 'unknown' : Math.round(share * 100) + '%'}`
     );
+  }
+
+  // Entities a model writes become characters: the runtime sets words as text, never as markup, so
+  // "&amp;" left alone would print on the poster exactly as written.
+  {
+    const c = cleanCopy({ headline: 'Coffee &amp; Cake Morning', subhead: 'Caf&eacute; &ndash; it&#39;s free', details: [{ kind: 'place', text: 'Kawa Bora Caf&#233;' }] });
+    check(
+      c.headline === 'Coffee & Cake Morning' && c.subhead === 'Café – it’s free'.replace('’', "'") && c.details?.[0].text === 'Kawa Bora Café' && unescapeText('plain & simple') === 'plain & simple',
+      `entities in the words become characters ("${c.headline}", "${c.details?.[0].text}")`
+    );
+  }
+
+  // The style of the overlay HTML, for the log: the type it states, and none of the poster's words.
+  {
+    const sk = htmlSkeleton('<div style="left:8%;font-family:\'Open Sans\';font-size:96px">Coffee &amp; Cake</div><p class="t-body" style="font-size:30px">Sat 13 Dec</p>');
+    check(!sk.includes('Coffee') && !sk.includes('Sat 13') && sk.includes('font-size:96px') && sk.includes('t-body') && htmlSkeleton(undefined) === '(none)', 'the overlay\u2019s style can be logged without a poster\u2019s words');
   }
 
   // The words the copywriter is asked for, and the fallback when there is no key.

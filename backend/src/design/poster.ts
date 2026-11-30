@@ -409,9 +409,11 @@ export function measuredScene(a: MeasuredSceneAsk): Scene | null {
  * forces, so this is recorded on every poster instead of assumed — it is the one number that says
  * whether the font chain is doing its job.
  */
-export function brandFontShare(texts: MeasuredText[], families: string[]): number {
+export function brandFontShare(texts: MeasuredText[], families: string[]): number | null {
   const named = texts.filter((t) => t.fontName);
-  if (!named.length || !families.length) return 0;
+  // The route need not say which face it used. That is not the brand font losing the match, it is
+  // the match being unknowable from the answer, and the two must never be reported as the same.
+  if (!named.length || !families.length) return null;
   const want = families.map((f) => f.toLowerCase().replace(/\s+/g, ''));
   const hit = named.filter((t) => {
     const got = (t.fontName || '').toLowerCase().replace(/\s+/g, '');

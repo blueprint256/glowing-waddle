@@ -60,8 +60,9 @@ export interface PosterOption {
   conceptUrl?: string;
   /** What this option cost to make (US$). */
   cost: number;
-  /** The share of measured lines that kept one of the brand's own typefaces (0..1). */
-  brandFonts: number;
+  /** The share of measured lines that kept one of the brand's own typefaces, or null when the
+   *  measurement doesn't say which face it used. */
+  brandFonts: number | null;
 }
 
 /** How much of the brief's own detail to put on the poster. */
@@ -218,7 +219,11 @@ async function onePoster(a: OneAsk): Promise<PosterOption | null> {
   });
   const brandFonts = brandFontShare(measured.texts, a.families);
   // Whether the brand's own typeface won the match is the one number that says if the font chain is
-  // working, so it is recorded on every poster rather than assumed.
+  // working, so it is recorded on every poster rather than assumed — and recorded as unknown when
+  // the measurement doesn't name the face it used. The style of the overlay HTML goes with it,
+  // because that is where a route that states no size or face on its containers states them.
+  const match = brandFonts === null ? 'not stated by the measurement' : `${Math.round(brandFonts * 100)}% of ${measured.texts.length} lines`;
+  const sizes = measured.texts.slice(0, 6).map((t) => `${Math.round(t.fontSize)}px/${t.fontName || '?'}`).join(', ');
   await input.log(
     'Design · brand type match',
     'fal/ideogram-layerize',
@@ -226,7 +231,7 @@ async function onePoster(a: OneAsk): Promise<PosterOption | null> {
     0,
     0,
     true,
-    `${Math.round(brandFonts * 100)}% of ${measured.texts.length} lines matched a brand face (${measured.texts.map((t) => t.fontName || '?').slice(0, 6).join(', ')})`.slice(0, 1900)
+    `brand face: ${match} · lines: ${sizes} · shape: ${shapeOf(measured.raw)} · style: ${measured.styleHtml}`.slice(0, 1900)
   );
   return { doc, design: sceneTemplate(scene, id, input.format, doc.photos), why: variation, conceptUrl, cost, brandFonts };
 }

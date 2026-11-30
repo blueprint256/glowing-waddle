@@ -2,7 +2,7 @@ import mongoose from 'mongoose';
 import sharp from 'sharp';
 import { LLMUsage } from '../models/LLMUsage';
 import { getProviderKey } from './llmService';
-import { readMeasuredText, shapeOf, type MeasuredText } from '../design/measuredText';
+import { htmlSkeleton, readMeasuredText, shapeOf, type MeasuredText } from '../design/measuredText';
 
 /**
  * fal.ai: one key (Settings › AI, or FAL_KEY in .env) for the two models the poster engine runs on.
@@ -198,7 +198,7 @@ export async function seedreamPoster(o: SeedreamAsk): Promise<{ image: Buffer; w
 // ------------------------------------------------------------------- Ideogram 3.0 Layerize Text
 
 export type { MeasuredText };
-export { shapeOf };
+export { shapeOf, htmlSkeleton };
 
 export interface LayerizeResult {
   /** The poster with every word taken out. */
@@ -207,6 +207,8 @@ export interface LayerizeResult {
   cost: number;
   /** The raw answer, kept so an unexpected shape can be read in the logs rather than guessed at. */
   raw: unknown;
+  /** The overlay HTML's tags and style, with every word stripped out. */
+  styleHtml: string;
 }
 
 export interface BrandFontFile {
@@ -240,7 +242,9 @@ export async function layerizeText(o: { image: Buffer; fonts?: BrandFontFile[]; 
   const base = await fetchFalImage(out.image || out.background || out.base_image || out.images?.[0]);
   const blocks = out.text_containers || out.text_blocks || out.containers || out.texts || out.blocks || [];
   const texts = readMeasuredText(blocks, imgW, imgH);
-  return { base, texts, cost, raw: out };
+  // The overlay HTML, as tags and style only: where the containers state no size, colour or face,
+  // this is where they are, and it can be written to a log without a poster's words going with it.
+  return { base, texts, cost, raw: out, styleHtml: htmlSkeleton(out.text_html) };
 }
 
 // ----------------------------------------------------------------------------------- cut-outs

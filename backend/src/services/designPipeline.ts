@@ -261,8 +261,9 @@ export async function runDesignJob(job: IDesignJob): Promise<void> {
     if (!options.length) console.error('[design] No option survived; using the plain posters.');
     // Matching is not forcing: if the brand's own faces lost the match on most lines, the person is
     // told rather than left to wonder why the type looks unfamiliar.
-    const share = options.length ? options.reduce((t, o) => t + o.brandFonts, 0) / options.length : 1;
-    if (options.length && share < 0.5) fontNote = 'Some type on these posters didn’t match your brand fonts.';
+    const known = options.map((o) => o.brandFonts).filter((v): v is number => v !== null);
+    const share = known.length ? known.reduce((t, v) => t + v, 0) / known.length : null;
+    if (share !== null && share < 0.5) fontNote = 'Some type on these posters didn’t match your brand fonts.';
   } else {
     console.error('[design] No fal key; the poster engine can’t design. Using the plain posters.');
   }

@@ -146,9 +146,55 @@ const num = (v: unknown, lo: number, hi: number, d: number) => {
 };
 const pick = <T extends string>(v: unknown, list: readonly T[], d: T): T => (list.includes(v as T) ? (v as T) : d);
 /** Trimmed to fit, at a word boundary (never "The Great Laker"). */
+/**
+ * HTML entities a model sometimes writes instead of the character itself. They would print on the
+ * poster exactly as written ("Coffee &amp; Cake"), because the runtime sets words as text and never
+ * as markup, so they are turned back into their characters here, where the words are cleaned.
+ */
+const ENTITIES: Record<string, string> = {
+  '&amp;': '&',
+  '&lt;': '<',
+  '&gt;': '>',
+  '&quot;': '"',
+  '&#39;': "'",
+  '&apos;': "'",
+  '&nbsp;': ' ',
+  '&ndash;': '–',
+  '&mdash;': '—',
+  '&hellip;': '…',
+  '&rsquo;': '’',
+  '&lsquo;': '‘',
+  '&ldquo;': '“',
+  '&rdquo;': '”',
+  '&eacute;': 'é',
+  '&egrave;': 'è',
+  '&ecirc;': 'ê',
+  '&agrave;': 'à',
+  '&acirc;': 'â',
+  '&aacute;': 'á',
+  '&iacute;': 'í',
+  '&oacute;': 'ó',
+  '&uacute;': 'ú',
+  '&ouml;': 'ö',
+  '&uuml;': 'ü',
+  '&auml;': 'ä',
+  '&ccedil;': 'ç',
+  '&ntilde;': 'ñ',
+  '&deg;': '°',
+  '&euro;': '€',
+  '&pound;': '£',
+  '&times;': '×'
+};
+
+const NAMED = new RegExp(`(?:${Object.keys(ENTITIES).join('|')})`, 'gi');
+
+export function unescapeText(v: string): string {
+  return v.replace(NAMED, (m) => ENTITIES[m.toLowerCase()] || m).replace(/&#(\d{2,5});/g, (_, n) => String.fromCodePoint(Number(n)));
+}
+
 function str(v: unknown, max: number): string | undefined {
   if (typeof v !== 'string' || !v.trim()) return undefined;
-  const t = v.trim().replace(/\s+/g, ' ');
+  const t = unescapeText(v).trim().replace(/\s+/g, ' ');
   if (t.length <= max) return t;
   const cut = t.slice(0, max + 1);
   const space = cut.lastIndexOf(' ');
@@ -179,7 +225,7 @@ export function cleanCopy(c: any): DesignText {
     const details: DetailLine[] = c.details
       .filter((d: any) => d && typeof d.text === 'string' && d.text.trim())
       .slice(0, 4)
-      .map((d: any) => ({ kind: pick(d.kind, ['date', 'time', 'place', 'phone', 'web', 'info'] as const, 'info'), text: d.text.trim().slice(0, 90) }));
+      .map((d: any) => ({ kind: pick(d.kind, ['date', 'time', 'place', 'phone', 'web', 'info'] as const, 'info'), text: unescapeText(d.text).trim().slice(0, 90) }));
     if (details.length) copy.details = details;
   }
   if (c?.badge && typeof c.badge === 'object' && str(c.badge.main, 12)) copy.badge = { top: str(c.badge.top, 12), main: str(c.badge.main, 12)!, bottom: str(c.badge.bottom, 12) };

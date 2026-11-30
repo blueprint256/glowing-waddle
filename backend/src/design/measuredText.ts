@@ -184,3 +184,27 @@ export function shapeOf(value: unknown, depth = 0): string {
   }
   return typeof value;
 }
+
+/**
+ * The style skeleton of the overlay HTML a layerize route returns: its tags and their style, class,
+ * id and data attributes, with every word stripped out. Where the measured containers carry boxes
+ * but no type metrics, this is where the size, colour and face are stated — and this is the form it
+ * can be written to a log in, because it holds no poster's words.
+ */
+export function htmlSkeleton(html: unknown, max = 1200): string {
+  if (typeof html !== 'string' || !html.trim()) return '(none)';
+  return html
+    // Only the attributes that describe type are kept; the rest is noise or content.
+    .replace(/<([a-z0-9-]+)((?:\s+[a-z-]+\s*=\s*"[^"]*")*)\s*\/?>/gi, (_m, tag, attrs) => {
+      const kept = String(attrs)
+        .match(/\b(style|class|id|data-[a-z-]+)\s*=\s*"[^"]*"/gi)
+        ?.join(' ');
+      return `<${tag}${kept ? ' ' + kept : ''}>`;
+    })
+    .replace(/<\/([a-z0-9-]+)>/gi, '</$1>')
+    // Anything between tags is the poster's own words.
+    .replace(/>[^<]+</g, '>·<')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .slice(0, max);
+}
