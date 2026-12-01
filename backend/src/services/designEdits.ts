@@ -11,7 +11,7 @@ import { renderDesign } from '../design/renderer';
 import { applyEdits, applyTextEdits, editPrompt, EDIT_SYSTEM, EDIT_TOOL, type EditOp, type TextEdits } from '../design/edits';
 import { callClaudeTool, DESIGN_MODELS } from '../design/claude';
 import { brokenIssues, editableAreas, hasErrors, isBroken } from '../design/checks';
-import { keepGutters, repairScene, separateText, templateForDoc, type SceneDoc } from '../design/scene';
+import { keepGutters, oldScene, repairScene, separateText, templateForDoc, type SceneDoc } from '../design/scene';
 import type { BrandKit } from '../design/types';
 
 /**
@@ -40,6 +40,8 @@ export function findDesign(task: ITask, ref: string): { design: PostDesign; draf
 function sceneDocOf(design: PostDesign): SceneDoc {
   const doc = JSON.parse(JSON.stringify(design.doc)) as SceneDoc;
   if (!doc.scene || doc.scene.version !== 2) throw new DesignError(400, 'This poster was made by the old design library and can’t be changed here. Make a new poster for this post.');
+  // Brought up to date on the way in, so a poster made by an older engine still opens.
+  if (doc.scene) doc.scene = oldScene(doc.scene);
   return doc;
 }
 

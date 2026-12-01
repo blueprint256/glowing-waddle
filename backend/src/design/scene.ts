@@ -425,7 +425,11 @@ export function sceneTemplate(scene: Scene, id: string, format: FormatId, photos
   if (bd.kind === 'art') {
     parts.push('<div class="sc-art d-fill" data-bg></div>');
     css.push('.sc-art { position: absolute; inset: 0; }');
-    (scene.scrim || []).forEach((sc, si) => {
+    // Posters made before the shade became a list carry a single band as an object. They are read
+    // here as they were written: a change of shape in this engine must never be a reason a poster
+    // someone already has stops opening.
+    const bands = Array.isArray(scene.scrim) ? scene.scrim : scene.scrim ? [scene.scrim] : [];
+    bands.forEach((sc, si) => {
       const a = Math.max(0, Math.min(0.9, sc.amount));
       // The shade covers the words' own column, widened to fade out: a band straight across the
       // poster would grey the artwork beside them, which is the opposite of what it is for.
@@ -751,7 +755,26 @@ export function sceneDoc(o: {
 export function templateForDoc(doc: DesignDoc, format?: FormatId): DesignTemplate | null {
   const scene = (doc as SceneDoc).scene;
   if (!scene || scene.version !== 2) return null;
-  return sceneTemplate(scene, doc.designId, format || doc.format, doc.photos);
+  return sceneTemplate(oldScene(scene), doc.designId, format || doc.format, doc.photos);
+}
+
+/**
+ * A scene saved by an older engine, read as this one expects to find it.
+ *
+ * Posters live in people's posts for as long as they keep them, so a change of shape in here must
+ * never be a reason one of them stops opening. This is where a stored scene is brought up to date
+ * on its way in, and anything added to it should be able to handle a scene that predates it.
+ *
+ * Two things so far. The shade over the artwork used to be one band written as an object and is now
+ * a list. And a stored shade is dropped altogether: it is the residue of a repair this engine no
+ * longer makes — contrast is measured and reported, never corrected by darkening the picture — so
+ * keeping it would preserve damage we have since decided was ours and not the design's.
+ */
+export function oldScene(scene: Scene): Scene {
+  if (!scene.scrim) return scene;
+  const { scrim, ...rest } = scene as Scene & { scrim?: unknown };
+  void scrim;
+  return rest as Scene;
 }
 
 // --------------------------------------------------------------------------------------- repairs

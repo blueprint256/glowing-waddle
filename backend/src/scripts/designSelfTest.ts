@@ -740,6 +740,32 @@ async function main() {
     );
   }
 
+  // A poster saved by an older engine still opens. Posters live in people's posts for as long as
+  // they keep them, so a change of shape in here must never be a reason one of them stops opening:
+  // the shade over the artwork used to be a single band written as an object and is now a list, and
+  // reading the old shape as the new one crashed every edit on every poster already made. A stored
+  // shade is also dropped on the way in — it is the residue of a repair this engine no longer makes,
+  // so keeping it would preserve damage we have since decided was ours and not the design's.
+  {
+    const legacy = {
+      version: 2,
+      aspect: A,
+      backdrop: { kind: 'art' },
+      layers: [T('headline', { x: 6, y: 20, w: 80, h: 20 }, { color: 'paper' })],
+      copy: { headline: 'Made by an older engine' },
+      scrim: { x: 2.7, w: 75.4, y: 18.3, h: 81.2, amount: 0.7 }
+    } as unknown as Scene;
+    const brought = oldScene(legacy);
+    const tpl = sceneTemplate(brought, 'legacy', 'portrait');
+    const kept = sceneTemplate(legacy, 'legacy', 'portrait');
+    check(
+      !brought.scrim && !/sc-scrim/.test(tpl.html) &&
+        // And the old shape never throws on its way through, however it is reached.
+        !!kept.html && typeof kept.css === 'string',
+      'a poster from an older engine still opens, and loses the wash that was painted over its artwork'
+    );
+  }
+
   // Which measured block is which, by what it says. Size order alone gets it wrong whenever a
   // design sets a date large, which is a commonplace of poster design: on the first live run the
   // date was drawn at 44px and the supporting line at 26px, so the date was taken for the subhead,
