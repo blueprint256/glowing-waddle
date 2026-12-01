@@ -611,6 +611,26 @@ export function assignRoles(
   return out;
 }
 
+/**
+ * The face a measured line was drawn in: the brand's display face or its text face.
+ *
+ * The measurement says which of the four font files it sent a line matched, and the two headline
+ * slots are the display face. That answer is worth trusting at headline scale, where the shape of
+ * the letters is plain to see. It is not worth trusting on a small line: on the second live run a
+ * 23px eyebrow drawn in a plain sans was matched to the headline slot, and setting it in the
+ * brand's serif was a visible difference from the design. So below a fraction of the headline's
+ * size a line is small type, whatever it matched, and small type is the brand's text face.
+ */
+const DISPLAY_SHARE = 0.45;
+
+function faceOf(m: MeasuredText, headline?: MeasuredText): TextLayer['font'] {
+  const big = !headline || m.fontSize >= headline.fontSize * DISPLAY_SHARE;
+  if (m.tier === 'h1') return 'display';
+  if (m.tier === 'h2') return big ? 'display' : 'text';
+  if (m.tier === 'body' || m.tier === 'small') return 'text';
+  return big ? 'display' : 'text';
+}
+
 /** Which of the kit's three faces a line should be set in, from the part it plays. */
 const faceFor = (role: TextLayer['role']): TextLayer['font'] => (role === 'headline' || role === 'badge' ? 'display' : role === 'eyebrow' || role === 'cta' ? 'display' : 'text');
 
@@ -865,6 +885,7 @@ export function measuredScene(a: MeasuredSceneAsk): Scene | null {
   // carries the drawn breaks. The input is left as it was: the poster's own words are one thing, how
   // this design broke them is another.
   const set: DesignText = { ...copy };
+  const head = placed.find((x) => x.role === 'headline')?.m;
   let n = 0;
   let shared = 0;
   for (const p of placed) {
@@ -886,7 +907,7 @@ export function measuredScene(a: MeasuredSceneAsk): Scene | null {
       // and the call to action in the headline serif on the second live run, where the design had
       // drawn all three in the plain sans, and set a headline drawn at a medium weight in black.
       fontWeight: p.m.weight && p.m.weight >= 100 && p.m.weight <= 900 ? Math.round(p.m.weight / 100) * 100 : undefined,
-      font: p.m.tier === 'h1' || p.m.tier === 'h2' ? 'display' : p.m.tier === 'body' || p.m.tier === 'small' ? 'text' : faceFor(role),
+      font: faceOf(p.m, head),
       // How many lines the measured block actually ran to, worked out in the picture's own pixels so
       // no share-of-width and share-of-height ever get mixed.
       // How many lines the block actually ran to: the reader's own count where it joined them,

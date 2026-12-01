@@ -904,6 +904,51 @@ async function main() {
     );
   }
 
+  // The face a line was drawn in. The measurement says which of the four font files it matched, and
+  // the two headline slots are the display face — worth trusting at headline scale, where the shape
+  // of the letters is plain. Not on a small line: on the second live run a 23px eyebrow drawn in a
+  // plain sans was matched to the headline slot, and setting it in the brand's serif was a visible
+  // difference from the design.
+  {
+    const mt = (text: string, size: number, tier: string): MeasuredText =>
+      ({ text, x: 100, y: 200, width: 300, height: size * 1.2, angle: 0, align: 'left', fontSize: size, lineHeight: 1.2, tier, color: '#f8f4f0', weight: 500 }) as MeasuredText;
+    const sc = measuredScene({
+      texts: [
+        mt('Claude partners with Blueprint', 101, 'h1'),
+        { ...mt('Launch evening', 23, 'h2'), y: 160 },
+        { ...mt('Join us to celebrate the launch of our partnership.', 29, 'body'), y: 820 },
+        { ...mt('18 Dec 2026', 27, 'body'), y: 960 },
+        { ...mt('6:00 pm', 27, 'body'), y: 1000 },
+        { ...mt('The Innovation Hub, Kampala', 27, 'body'), y: 1040 },
+        { ...mt('RSVP to join us', 23, 'body'), y: 1150 }
+      ] as MeasuredText[],
+      imageWidth: 1024,
+      imageHeight: 1280,
+      copy: {
+        headline: 'Claude partners with *Blueprint*',
+        eyebrow: 'Launch evening',
+        subhead: 'Join us to celebrate the launch of our partnership.',
+        cta: 'RSVP to join us',
+        details: [
+          { kind: 'date', text: '18 Dec 2026' },
+          { kind: 'time', text: '6:00 pm' },
+          { kind: 'place', text: 'The Innovation Hub, Kampala' }
+        ]
+      },
+      kit: { ...kit, fonts: { display: 'fraunces', text: 'inter' } } as any,
+      partners: 0
+    });
+    const at = (role: string) => (sc?.layers || []).find((l) => l.type === 'text' && l.role === role) as any;
+    check(
+      at('headline')?.font === 'display' && at('headline')?.fontWeight === 500 &&
+        // A small line keeps the text face whatever slot it was matched to.
+        at('eyebrow')?.font === 'text' && at('subhead')?.font === 'text' && at('cta')?.font === 'text' && at('details')?.font === 'text' &&
+        // A starred phrase the design drew in one colour takes no second colour of its own.
+        at('headline')?.emphasis === at('headline')?.color,
+      `only display-scale type takes the display face (headline ${at('headline')?.font}, eyebrow ${at('eyebrow')?.font} at ${at('eyebrow')?.size.toFixed(1)})`
+    );
+  }
+
   // Capitals, and the brand's type. A design draws capitals with the letters themselves, not a
   // style, so the measurement's transform misses them; and a design drawn in a face of a different
   // shape from the brand's loses either way, since our words keep the lines they were drawn on and
