@@ -790,6 +790,11 @@ export function shareWords(pattern: number[], total: number): number[] {
 export function lockBreaks(text: string | undefined, rows?: MeasuredRow[]): LockedBreaks | null {
   const ws = words(text || '');
   if (!ws.length || !rows || rows.length < 2) return null;
+  // A measured row that wrapped inside its own box hides where its breaks fell, and holding the
+  // rows as if each were one line forces its words onto too few lines — which set the second live
+  // run's supporting line at half its drawn size. Then nothing is locked, and the words wrap to the
+  // box they were drawn in, which is the honest reading of what was measured.
+  if (rows.some((r) => (r.lines || 1) > 1)) return null;
   const pattern = rows.map((r) => r.words);
   const drawn = pattern.reduce((t, v) => t + v, 0);
   const take = drawn === ws.length ? pattern.slice() : shareWords(pattern, ws.length);
@@ -800,6 +805,17 @@ export function lockBreaks(text: string | undefined, rows?: MeasuredRow[]): Lock
     lines.push(lineText(ws.slice(at, at + n)));
     at += n;
   }
+  // The same test from the measurements alone, for rows measured before their line counts were
+  // kept: a row whose words could not possibly fit its measured width at its measured size must
+  // have wrapped inside its box. "Could not possibly" is under 0.28 of an em a character, which is
+  // narrower than any real face — a condensed capital runs about 0.33, and the second live run's
+  // supporting line would have needed 0.25. A tighter test broke true breaks in condensed type.
+  const tooLong = lines.some((l, i) => {
+    const r = rows[i];
+    const chars = l.replace(/\*/g, '').length;
+    return !!r && r.width > 0 && chars > 0 && r.width / (chars * r.fontSize) < 0.28;
+  });
+  if (tooLong) return null;
   // Anything left over (a pattern that came back short) joins the last line rather than vanishing.
   if (at < ws.length && lines.length) lines[lines.length - 1] += ` ${lineText(ws.slice(at))}`;
   if (lines.length < 2) return null;
@@ -864,7 +880,13 @@ export function measuredScene(a: MeasuredSceneAsk): Scene | null {
       // set in sentence case is one more way a rebuilt poster stops looking designed.
       upper: p.m.upper ?? (role === 'eyebrow' || role === 'cta'),
       weight: role === 'headline' ? (p.m.bold ? 'black' : 'bold') : p.m.bold ? 'bold' : 'regular',
-      font: faceFor(role),
+      // The weight and the face it was drawn in, not ones we chose for the role. The measurement says
+      // which of the brand's font files each line matched: the two headline slots are the display
+      // face, the two smaller ones the text face. Choosing by role set an eyebrow, the date stack
+      // and the call to action in the headline serif on the second live run, where the design had
+      // drawn all three in the plain sans, and set a headline drawn at a medium weight in black.
+      fontWeight: p.m.weight && p.m.weight >= 100 && p.m.weight <= 900 ? Math.round(p.m.weight / 100) * 100 : undefined,
+      font: p.m.tier === 'h1' || p.m.tier === 'h2' ? 'display' : p.m.tier === 'body' || p.m.tier === 'small' ? 'text' : faceFor(role),
       // How many lines the measured block actually ran to, worked out in the picture's own pixels so
       // no share-of-width and share-of-height ever get mixed.
       // How many lines the block actually ran to: the reader's own count where it joined them,
@@ -887,7 +909,10 @@ export function measuredScene(a: MeasuredSceneAsk): Scene | null {
     // The drawn breaks, for the roles that are one run of words. Details are already a line apiece
     // and the contact line is ours to place, so neither has a break to keep.
     if (role === 'headline' || role === 'subhead' || role === 'eyebrow' || role === 'cta') {
-      const locked = lockBreaks(copy[role], p.m.rows);
+      // Breaks in the copy itself are ones an earlier build put there, so they go before anything
+      // is decided: the measurement says where the lines break, or the box wraps them.
+      if (typeof copy[role] === 'string') set[role] = (copy[role] as string).replace(/\s*\n\s*/g, ' ').trim();
+      const locked = lockBreaks(set[role], p.m.rows);
       if (locked) {
         set[role] = locked.text;
         layer.breaks = locked.rows;
@@ -904,8 +929,11 @@ export function measuredScene(a: MeasuredSceneAsk): Scene | null {
         (m) => m.tier === p.m.tier && m.color && m.color !== p.m.color && Math.abs(m.fontSize - p.m.fontSize) < p.m.fontSize * 0.25
       );
       const second = other ? snapColor(other.color, kit) : undefined;
-      layer.emphasis =
-        second && second !== 'auto' && second !== layer.color ? second : layer.color === 'accent' ? 'paper' : 'accent';
+      // Only a second colour the design actually drew. The copy marks a phrase for emphasis before
+      // anything is designed, and the design is free to ignore it — on the second live run it set
+      // the whole headline in one colour, and painting the starred word ochre anyway was this engine
+      // deciding the colour of a word, which it no longer does.
+      layer.emphasis = second && second !== 'auto' && second !== layer.color ? second : layer.color;
     }
     // No panel is drawn behind a button. The shape the model drew it on is part of the picture the
     // words were lifted out of, so it is still there: drawing another one puts a slab on top of it.

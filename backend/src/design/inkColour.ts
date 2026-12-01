@@ -94,3 +94,57 @@ export function boxPixels(box: Box, width: number, height: number): { left: numb
     height: Math.max(1, Math.min(height - top, Math.round((box.h / 100) * height)))
   };
 }
+
+/**
+ * The ink in a region, found by what the type changed.
+ *
+ * The reading above assumes the ground is one colour and the most common thing in the box. Over a
+ * photograph that is false: on the second live run a cream headline sat across a cream wall and a
+ * dark crowd, the letters merged into the wall, and the crowd was read as the ink — so the
+ * headline was set near-black over the photograph, where the design had it white.
+ *
+ * The measurement gives back the design with its type taken off, so there is a better way: the
+ * pixels where the design and that text-free picture differ are the letters, whatever is behind
+ * them. Their colour in the design is the ink. Only the pixels that changed the most are counted,
+ * so the soft edge of a letter — part ink, part whatever was behind it — cannot drag the answer.
+ *
+ * `design` and `bare` are the same region of the two pictures, RGB or RGBA, row by row.
+ */
+export function inkFromDifference(
+  design: Uint8Array | Buffer,
+  bare: Uint8Array | Buffer,
+  width: number,
+  height: number,
+  channels = 3
+): Ink | null {
+  const n = width * height;
+  if (n <= 0 || design.length < n * channels || bare.length < n * channels) return null;
+  const diffs = new Float32Array(n);
+  let most = 0;
+  for (let p = 0; p < n; p++) {
+    const i = p * channels;
+    const d = Math.hypot(design[i] - bare[i], design[i + 1] - bare[i + 1], design[i + 2] - bare[i + 2]);
+    diffs[p] = d;
+    if (d > most) most = d;
+  }
+  // Nothing the type changed by much: there were no letters here to read.
+  if (most < 40) return null;
+  // The body of the letters: what changed by at least three fifths of the most anything changed.
+  const floor = most * 0.6;
+  let r = 0;
+  let g = 0;
+  let b = 0;
+  let count = 0;
+  let changed = 0;
+  for (let p = 0; p < n; p++) {
+    if (diffs[p] >= 40) changed += 1;
+    if (diffs[p] < floor) continue;
+    const i = p * channels;
+    r += design[i];
+    g += design[i + 1];
+    b += design[i + 2];
+    count += 1;
+  }
+  if (!count) return null;
+  return { hex: toHex(r / count, g / count, b / count), share: changed / n };
+}

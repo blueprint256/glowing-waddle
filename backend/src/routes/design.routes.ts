@@ -185,8 +185,9 @@ router.post('/tasks/:id/posters/:ref/edit', isAuthenticated, canManageTasks, val
     const request = str(req.body?.request, 1500) || undefined;
     const ops = Array.isArray(req.body?.ops) ? req.body.ops.slice(0, 10) : undefined;
     const remeasure = req.body?.remeasure === true;
-    if (!text && !request && !ops?.length && !remeasure) throw new DesignError(400, 'Type on the poster or describe the change.');
-    const answer = await editDesign(task, String(req.params.ref), { text, request, ops, remeasure }, req.user!._id as Id);
+    const rebuild = req.body?.rebuild === true;
+    if (!text && !request && !ops?.length && !remeasure && !rebuild) throw new DesignError(400, 'Type on the poster or describe the change.');
+    const answer = await editDesign(task, String(req.params.ref), { text, request, ops, remeasure, rebuild }, req.user!._id as Id);
     if (answer.draft) {
       task.lastModifiedBy = req.user!._id;
       await task.save();

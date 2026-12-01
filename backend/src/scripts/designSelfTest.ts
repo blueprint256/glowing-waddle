@@ -560,8 +560,8 @@ async function main() {
     // The copy was rewritten since the design was drawn: the same number of lines, the words shared
     // out in the drawn proportions, so a short opening line stays short.
     const shared = lockBreaks('A whole summer of mornings worth remembering', [
-      { words: 1, width: 200, fontSize: 90 },
-      { words: 3, width: 600, fontSize: 90 }
+      { words: 1, width: 200, fontSize: 40 },
+      { words: 3, width: 600, fontSize: 40 }
     ]);
     check(
       exact?.text === 'Coffee &\nCake Morning' && exact.rows === 2 && exact.exact === true &&
@@ -577,11 +577,32 @@ async function main() {
       `our words go on the lines that were drawn (\u201c${shared?.text.replace(/\n/g, ' / ')}\u201d)`
     );
 
+    // A measured row can be one box whose type wrapped inside it. On the second live run the
+    // supporting line came back as two rows, the first a 267px box holding eight words at 28.6px —
+    // about a quarter of an em a letter, narrower than any real face — so it had wrapped, and
+    // holding it as one line set it at half its drawn size. Such a row is not locked.
+    check(
+      lockBreaks('Join us to celebrate the launch of our partnership.', [
+        { words: 8, width: 267, fontSize: 28.6 },
+        { words: 1, width: 161, fontSize: 28.6 }
+      ]) === null &&
+        lockBreaks('Join us to celebrate the launch', [
+          { words: 3, width: 300, fontSize: 28.6, lines: 2 },
+          { words: 3, width: 300, fontSize: 28.6 }
+        ]) === null &&
+        // A narrow condensed face is not mistaken for a wrapped row.
+        lockBreaks('Coffee & Cake Morning', [
+          { words: 2, width: 581, fontSize: 87 },
+          { words: 2, width: 342, fontSize: 84 }
+        ])?.rows === 2,
+      'a row that wrapped inside its own box is not held as one line'
+    );
+
     // A break can fall inside an emphasised phrase. The stars are closed and reopened per line, so
     // the second colour survives the break instead of orphaning a star.
     const em = lockBreaks('*A Summer Worth* Remembering', [
-      { words: 2, width: 400, fontSize: 90 },
-      { words: 2, width: 400, fontSize: 90 }
+      { words: 2, width: 400, fontSize: 40 },
+      { words: 2, width: 400, fontSize: 40 }
     ]);
     check(
       em?.text === '*A Summer*\n*Worth* Remembering' &&

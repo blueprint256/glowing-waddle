@@ -39,6 +39,10 @@ export interface MeasuredText {
   upper?: boolean;
   /** Set at less than full strength. */
   opacity?: number;
+  /** The colour the measurement itself reported, kept when the colour is read off the design instead. */
+  reportedColor?: string;
+  /** The weight it was drawn at, 100–900, where the measurement gave one. */
+  weight?: number;
   fontAlternatives?: string[];
   /**
    * The lines this block was actually drawn on, in order, top to bottom.
@@ -56,6 +60,13 @@ export interface MeasuredRow {
   words: number;
   width: number;
   fontSize: number;
+  /**
+   * How many lines this one measured box actually ran to. Usually one; but a measured box is a
+   * positioned box with a width, and the type inside it can wrap within it — on the second live run
+   * a supporting line reported as two rows was one box of eight words, 267px wide, which only fits
+   * as three lines. Where a box wrapped inside itself, where its breaks fell is not known.
+   */
+  lines?: number;
 }
 
 const num = (...v: unknown[]): number | undefined => {
@@ -390,7 +401,12 @@ function joinBlock(group: Line[]): MeasuredText {
     ...first,
     text: group.map((g) => g.text).filter(Boolean).join(' '),
     // Where the block broke, kept rather than flattened into one run of words.
-    rows: group.map((g) => ({ words: wordsIn(g.text), width: g.width, fontSize: g.fontSize })),
+    rows: group.map((g) => ({
+      words: wordsIn(g.text),
+      width: g.width,
+      fontSize: g.fontSize,
+      lines: Math.max(1, Math.round(g.height / Math.max(1, g.fontSize * (g.lineHeight || 1.2))))
+    })),
     x,
     y,
     width: Math.max(...group.map((g) => g.x + g.width)) - x,

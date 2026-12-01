@@ -1,5 +1,5 @@
 import sharp from 'sharp';
-import { boxPixels, inkFromPixels, type Ink } from '../design/inkColour';
+import { boxPixels, inkFromDifference, inkFromPixels, type Ink } from '../design/inkColour';
 import type { Box, Scene, SceneDoc, TextLayer } from '../design/scene';
 import type { MeasuredText } from '../design/measuredText';
 
@@ -17,19 +17,32 @@ import type { MeasuredText } from '../design/measuredText';
 /** Little ink in a box means the reading is a guess, not a colour. */
 const ENOUGH = 0.02;
 
-/** The ink in each of these regions of an image, in the same order. Null where none could be read. */
-export async function inkInBoxes(image: Buffer, boxes: Box[]): Promise<(Ink | null)[]> {
+/**
+ * The ink in each of these regions of a design, in the same order. Null where none could be read.
+ *
+ * With the text-free picture the measurement returns, the letters are found by what they changed,
+ * which holds over a photograph. Without it, the ground is taken as the most common colour in the
+ * box, which holds on flat colour and fails over a photograph.
+ */
+export async function inkInBoxes(image: Buffer, boxes: Box[], bare?: Buffer | null): Promise<(Ink | null)[]> {
   if (!boxes.length) return [];
   const meta = await sharp(image).metadata();
   const w = meta.width || 0;
   const h = meta.height || 0;
   if (!w || !h) return boxes.map(() => null);
+  // The text-free picture at the design's own size, so a region means the same pixels in both.
+  const plain = bare ? await sharp(bare).resize(w, h, { fit: 'fill' }).removeAlpha().toBuffer().catch(() => null) : null;
   const out: (Ink | null)[] = [];
   for (const box of boxes) {
     try {
       const at = boxPixels(box, w, h);
       const { data, info } = await sharp(image).extract(at).removeAlpha().raw().toBuffer({ resolveWithObject: true });
-      const ink = inkFromPixels(data, info.width, info.height, info.channels);
+      let ink: Ink | null = null;
+      if (plain) {
+        const under = await sharp(plain).extract(at).raw().toBuffer();
+        ink = inkFromDifference(data, under, info.width, info.height, info.channels);
+      }
+      if (!ink) ink = inkFromPixels(data, info.width, info.height, info.channels);
       out.push(ink && ink.share >= ENOUGH ? ink : null);
     } catch {
       out.push(null);
@@ -45,7 +58,13 @@ export async function inkInBoxes(image: Buffer, boxes: Box[]): Promise<(Ink | nu
  * the cheaper answer; where they disagree, or where the measurement gave no colour at all, the
  * design wins, because the design is what we are reproducing.
  */
-export async function inkFromDesign(image: Buffer, texts: MeasuredText[], width: number, height: number): Promise<MeasuredText[]> {
+export async function inkFromDesign(
+  image: Buffer,
+  texts: MeasuredText[],
+  width: number,
+  height: number,
+  bare?: Buffer | null
+): Promise<MeasuredText[]> {
   if (!texts.length) return texts;
   const boxes: Box[] = texts.map((t) => ({
     x: (t.x / width) * 100,
@@ -53,8 +72,9 @@ export async function inkFromDesign(image: Buffer, texts: MeasuredText[], width:
     w: (t.width / width) * 100,
     h: (t.height / height) * 100
   }));
-  const inks = await inkInBoxes(image, boxes).catch(() => texts.map(() => null));
-  return texts.map((t, i) => (inks[i] ? { ...t, color: inks[i]!.hex } : t));
+  const inks = await inkInBoxes(image, boxes, bare).catch(() => texts.map(() => null));
+  // The measurement's own colour is kept beside the reading, so a saved poster can be read again.
+  return texts.map((t, i) => (inks[i] ? { ...t, reportedColor: t.reportedColor ?? t.color, color: inks[i]!.hex } : t));
 }
 
 /**
@@ -74,7 +94,9 @@ export async function restoreInk(doc: SceneDoc, load: (url: string) => Promise<B
   let inks: (Ink | null)[] = lost.map(() => null);
   if (doc.conceptUrl) {
     try {
-      inks = await inkInBoxes(await load(doc.conceptUrl), lost.map((l) => l.box));
+      const bareUrl = (doc as { background?: { url?: string } }).background?.url;
+      const bare = bareUrl ? await load(bareUrl).catch(() => null) : null;
+      inks = await inkInBoxes(await load(doc.conceptUrl), lost.map((l) => l.box), bare);
     } catch {
       // The design can't be fetched; the fallback below stands.
     }

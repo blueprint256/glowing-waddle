@@ -194,7 +194,7 @@ async function onePoster(a: OneAsk): Promise<PosterOption | null> {
   const base = await sharp(measured.base).resize(drawn.width, drawn.height, { fit: 'fill' }).jpeg({ quality: 92 }).toBuffer();
   // The colour of a word is the design's decision, so it is read off the design itself rather than
   // taken on trust from the measurement, which can report a container's colour or none at all.
-  measured.texts = await inkFromDesign(drawn.image, measured.texts, drawn.width, drawn.height);
+  measured.texts = await inkFromDesign(drawn.image, measured.texts, drawn.width, drawn.height, base);
 
   const scene = measuredScene({
     texts: measured.texts,

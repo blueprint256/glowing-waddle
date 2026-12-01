@@ -699,8 +699,19 @@
         // since the design was drawn \u2014 the hold is let go for this block alone and it is fitted
         // again by wrapping. Keeping the break matters; keeping it at the cost of losing the words
         // off the poster does not.
-        if (overflows(box) && getComputedStyle(el).whiteSpace === 'pre') {
-          members.forEach(function (m) { m.style.whiteSpace = 'normal'; m.setAttribute('data-rewrapped', '1'); });
+        // The hold also goes if keeping it would cost more than a fifth of the drawn size. A break that
+        // expensive is not one the design made: the measurement has read the lines wrongly \u2014 on the
+        // second live run it reported a supporting line drawn on three lines as two, and holding that
+        // set it at half the size it was drawn. Wrapping is tried, and kept only if it is clearly
+        // larger, so a true break that merely costs a little is still held.
+        var held = getComputedStyle(el).whiteSpace === 'pre';
+        if (held && (overflows(box) || lo < max * 0.8)) {
+          var keptAt = lo;
+          var stillOver = overflows(box);
+          // Wrapping freely means the drawn line count no longer binds: the box's own height does.
+          var heldLines = maxLines;
+          maxLines = 99;
+          members.forEach(function (m) { m.style.whiteSpace = 'normal'; });
           lo = min;
           hi = Math.max(min, max);
           for (var j = 0; j < 16; j++) {
@@ -708,7 +719,15 @@
             setAll(m2);
             if (fits()) lo = m2; else hi = m2;
           }
-          setAll(lo);
+          if (stillOver || lo > keptAt * 1.15) {
+            members.forEach(function (m) { m.setAttribute('data-rewrapped', '1'); });
+            setAll(lo);
+          } else {
+            members.forEach(function (m) { m.style.whiteSpace = ''; });
+            maxLines = heldLines;
+            lo = keptAt;
+            setAll(lo);
+          }
         }
         members.forEach(function (m) { m.setAttribute('data-fitted', String(Math.round(lo * 10) / 10)); });
       });

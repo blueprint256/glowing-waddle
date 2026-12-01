@@ -56,6 +56,8 @@ export interface EditRequest {
   ops?: EditOp[];
   /** Measure the design again and rebuild the poster from it (design/README › Fixing a poster). */
   remeasure?: boolean;
+  /** Rebuild the poster from the measurement already saved with it. Free: nothing is drawn or measured. */
+  rebuild?: boolean;
 }
 
 /** The operations the app's buttons may send directly (no AI). */
@@ -82,6 +84,16 @@ export async function editDesign(task: ITask, ref: string, edit: EditRequest, us
 
   // The same design, measured again and rebuilt through the engine as it is now. Nothing is drawn:
   // the poster keeps its design exactly, and only the reading of it and everything after is redone.
+  // The same design and the same measurement, rebuilt through the engine as it is now. Nothing is
+  // drawn and nothing is measured, so this costs nothing: it is how a fault found in a poster gets
+  // fixed and then checked against that same poster, as many times as it takes.
+  if (edit.rebuild) {
+    const again = await rebuild(doc, kit);
+    if (!again) throw new DesignError(422, 'This poster has no saved measurement to rebuild from. Measure it again instead.');
+    const draft = await renderAndKeep(task, again, kit, { prompt: 'Rebuilt', from: source ? source.url : task.designedImage || undefined, why: again.scene.improvements });
+    return { draft, reply: 'Rebuilt from the same design and measurement.' };
+  }
+
   if (edit.remeasure) {
     const again = await remeasure(doc, kit, userId);
     if (!again) throw new DesignError(422, 'This poster\u2019s design couldn\u2019t be measured again just now.');
@@ -136,6 +148,37 @@ export async function editDesign(task: ITask, ref: string, edit: EditRequest, us
 
   const draft = await renderAndKeep(task, doc, kit, { prompt: edit.request || 'Edited on the poster', from: source ? source.url : task.designedImage || undefined, why: design.why });
   return { draft, reply, refused };
+}
+
+/**
+ * A poster rebuilt from the measurement saved with it, through the engine as it is now.
+ *
+ * The colours are read off the design again too, against the text-free picture, so an improvement
+ * in how they are read reaches a poster that has already been made. Null when no measurement was
+ * kept with this poster, which is true of every poster made before measurements were saved.
+ */
+async function rebuild(doc: SceneDoc, kit: BrandKit): Promise<SceneDoc | null> {
+  if (!doc.measured?.length) return null;
+  const width = doc.background?.width || 1024;
+  const height = doc.background?.height || 1280;
+  // The colours as the measurement first reported them, then read off the design again.
+  let texts = doc.measured.map((t) => (t.reportedColor ? { ...t, color: t.reportedColor } : t));
+  if (doc.conceptUrl) {
+    try {
+      const design = await loader(doc.conceptUrl);
+      const bare = doc.background?.url ? await loader(doc.background.url).catch(() => null) : null;
+      texts = await inkFromDesign(design, texts, width, height, bare);
+    } catch {
+      // The design can't be fetched: the colours stand as saved.
+    }
+  }
+  const scene = measuredScene({ texts, imageWidth: width, imageHeight: height, copy: doc.text, kit, partners: (doc.sponsors || []).length });
+  if (!scene) return null;
+  if (doc.scene.copy.social) scene.copy.social = doc.scene.copy.social;
+  if (doc.scene.copy.web) scene.copy.web = doc.scene.copy.web;
+  separateText(scene);
+  keepGutters(scene);
+  return { ...doc, scene, text: scene.copy, measured: texts } as SceneDoc;
 }
 
 /**

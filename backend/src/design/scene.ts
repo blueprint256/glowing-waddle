@@ -94,6 +94,8 @@ export interface TextLayer {
   radius?: number;
   upper?: boolean;
   weight?: 'regular' | 'bold' | 'black';
+  /** The weight exactly as drawn, 100–900. Wins over `weight` where it is known. */
+  fontWeight?: number;
   font?: 'display' | 'text' | 'accent';
   lines?: number;
   /** The colour for a phrase the words mark with *stars* (a headline's second colour): a brand role,
@@ -507,7 +509,9 @@ export function sceneTemplate(scene: Scene, id: string, format: FormatId, photos
       const align = layer.align === 'center' ? 'center' : layer.align === 'right' ? 'flex-end' : 'flex-start';
       const tone = layer.color === 'auto' ? '' : `color: ${colorVar(layer.color)};`;
       const font = `font-family: var(--f-${layer.font || 'text'});`;
-      const weight = layer.weight === 'black' ? 'font-weight: 900;' : layer.weight === 'bold' ? 'font-weight: 700;' : 'font-weight: 400;';
+      const weight = layer.fontWeight
+        ? `font-weight: ${layer.fontWeight};`
+        : layer.weight === 'black' ? 'font-weight: 900;' : layer.weight === 'bold' ? 'font-weight: 700;' : 'font-weight: 400;';
       // Turned type: the box stops clipping, because a rotated box's upright bounding rectangle
       // always overhangs its parent's and would read as overflow when nothing is actually cut.
       const turn = layer.angle ? `transform: rotate(${Math.round(layer.angle * 10) / 10}deg); overflow: visible;` : '';
@@ -520,7 +524,12 @@ export function sceneTemplate(scene: Scene, id: string, format: FormatId, photos
       const hold = layer.breaks ? 'white-space: pre;' : '';
       css.push(`.${c} { ${boxCss(b)} align-items: ${align}; text-align: ${layer.align}; ${pad} ${panel} ${radius} ${tone} ${font} ${weight} ${turn} ${track} ${fade} ${hold} ${layer.upper ? 'text-transform: uppercase;' : ''} }`);
       // A phrase the words mark with *stars*: the design's second colour, never italic.
-      if (layer.emphasis) css.push(`.${c} em { font-style: normal; color: ${colorVar(layer.emphasis)}; }`);
+      // A starred phrase is never italic, and where the design drew it in the same colour as the rest
+      // of the line it simply inherits that colour — including when the line chooses its own.
+      if (layer.emphasis) {
+        const same = layer.emphasis === layer.color || layer.emphasis === 'auto';
+        css.push(`.${c} em { font-style: normal; color: ${same ? 'inherit' : colorVar(layer.emphasis)}; }`);
+      }
       const toneAttr = layer.color === 'auto' ? ` data-tone="auto" data-key="${layer.role}"` : '';
       // A person breaking out of a frame may stand in front of the headline a little, by design.
       const personOk = layer.role === 'headline' && breakoutsLater(scene, layer) ? ' data-person-ok="0.25"' : '';
@@ -544,7 +553,7 @@ export function sceneTemplate(scene: Scene, id: string, format: FormatId, photos
         // With a measurement, that size leads and the computed one is only a ceiling for safety.
         // Both are in cqw: a measured size is already a share of the poster's short side.
         const size = layer.size ? Math.min(layer.size, Math.max(one, two) * 1.3) : Math.max(one, two);
-        css.push(`.${c} { gap: ${(per * 0.18).toFixed(2)}cqw; } .${c} .sc-detail { display: flex; align-items: flex-start; gap: 0.5em; font-family: var(--f-display); font-weight: 700; font-size: clamp(2.1cqmin, ${size.toFixed(2)}cqw, 4.8cqmin); line-height: 1.18; justify-content: ${align};${layer.upper ? ' text-transform: uppercase;' : ''} } .${c} .sc-detail svg { margin-top: 0.1em; }`);
+        css.push(`.${c} { gap: ${(per * 0.18).toFixed(2)}cqw; } .${c} .sc-detail { display: flex; align-items: flex-start; gap: 0.5em; font-family: var(--f-${layer.plain ? layer.font || 'text' : 'display'}); font-weight: ${layer.plain ? layer.fontWeight || (layer.weight === 'bold' ? 700 : 400) : 700}; font-size: ${layer.plain ? `${size.toFixed(2)}cqw` : `clamp(2.1cqmin, ${size.toFixed(2)}cqw, 4.8cqmin)`}; line-height: 1.18; justify-content: ${align};${layer.upper ? ' text-transform: uppercase;' : ''} } .${c} .sc-detail svg { margin-top: 0.1em; }`);
         css.push(`.${c} .sc-detail svg { width: 1em; height: 1em; flex: none; }`);
         // Each line as it was drawn: its own size and colour, so the date can stay the large line it
         // was designed to be and the place the small one.
