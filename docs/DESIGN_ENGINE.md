@@ -63,9 +63,11 @@ Once per run, then once per option (`services/designPoster.ts`, `design/poster.t
    have. Those are words, so step 2 measures and erases them like any other type, and what comes back
    is a box per logo in the design's own composition. **Words only, and nothing drawn around them**:
    the erase takes off type and nothing else, so an outline or a plate drawn round a marker would
-   still be sitting on the poster behind the real artwork. A marker's height is kept exactly; its
-   width is ours to open out for artwork of that height, and it is pulled back wherever it would run
-   into the words.
+   still be sitting on the poster behind the real artwork — which is why the brief says so at
+   length. A marker is a label set inside the space it labels, so its own glyph height is a fraction
+   of what the design means the logo to be: the slot grows about the marker's centre to a logo's
+   size, staying exactly where the design placed it, and its width is pulled back wherever it would
+   run into the words.
 2. **The measurement.** **Ideogram 3.0 Layerize Text** on fal.ai hands back the poster with its
    words removed, plus every line of type as data: where it sits, how big, what colour, which role,
    its alignment and line spacing. The brand's own font files go in as candidates for the match
@@ -104,15 +106,26 @@ Once per run, then once per option (`services/designPoster.ts`, `design/poster.t
    the drawn words are the same count — the usual case, since the design was drawn around these
    very words — the break lands word for word; where they differ, the words are shared across the
    same number of lines in the same proportions, so a short opening line stays short. A break can
-   fall inside an emphasised *phrase*: the stars are closed and reopened per line. The renderer then
+   fall inside an emphasised *phrase*: the stars are closed and reopened per line. A headline can
+   come back from the reader in pieces — an unusual gap, one line set in another weight — and the
+   roles fold those pieces into one headline; **every piece brings its own lines with it**, because
+   dropping them crams the words of several drawn lines onto one row and the fitter then shrinks the
+   whole headline to make that row fit. The renderer then
    **holds** those lines (`white-space: pre`) and brings the size down to suit, rather than moving
    the break to suit the size. Only if the smallest size still can't hold them does it let the hold
    go for that one block and wrap — and it reports that it did, because that is the one thing in the
    type that stops being a replica of what was designed.
 4. **Draw, check, repair.** The scene is drawn in a sealed Chromium; every check runs; what fails is
-   repaired the way a designer would (auto colour, then shading the artwork under the words; a
-   smaller partner strip; a wider or taller box; boxes that give way to each other; words out of the
-   logo's clear space; a bigger logo), twice at most, then shorter words.
+   repaired the way a designer would (a smaller partner strip; a wider or taller box; boxes that give
+   way to each other; words out of the logo's clear space; a bigger logo), twice at most, then
+   shorter words.
+
+   Words that don't read get **colour first** — letting the renderer pick light or dark costs the
+   design nothing — and only then a shade over the artwork behind that one block. Each block gets
+   its own small band, and no more than **a third** of the poster may be shaded at all. One band that
+   every failing block widened is what once turned a poster with words at the top and words at the
+   foot grey from end to end; past the ceiling the poster is simply left as the design made it,
+   which it can be now that contrast never drops a design.
 5. **Replication, then review.** Before anyone looks at the poster it is compared with the design it
    came from (`design/replication.ts`): for every block, what was drawn against what the renderer
    produced — the breaks held, the size kept, the place landed on — scored 0–100. This is the

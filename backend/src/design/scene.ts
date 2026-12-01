@@ -144,7 +144,15 @@ export interface Scene {
    * poster (`y`, `h`), `amount` dark, fading out on every side — so it has no edge of its own and
    * leaves the rest of the artwork alone.
    */
-  scrim?: { x: number; w: number; y: number; h: number; amount: number };
+  /**
+   * Shade over the artwork, behind one block of words each.
+   *
+   * A list, not one band. It used to be a single rectangle that every failing block widened, so a
+   * poster with words at the top and words at the foot ended up shaded from one to the other — a
+   * grey wash over the whole design, which is the opposite of what shading is for. Each block now
+   * gets its own small band, and `shadeShare` caps how much of the poster may be shaded at all.
+   */
+  scrim?: { x: number; w: number; y: number; h: number; amount: number }[];
   /** A note for the person (a weekday that doesn't match its date…). */
   message?: string;
   /** How the poster improves on the concept (for the record and the review). */
@@ -403,8 +411,7 @@ export function sceneTemplate(scene: Scene, id: string, format: FormatId, photos
   if (bd.kind === 'art') {
     parts.push('<div class="sc-art d-fill" data-bg></div>');
     css.push('.sc-art { position: absolute; inset: 0; }');
-    if (scene.scrim) {
-      const sc = scene.scrim;
+    (scene.scrim || []).forEach((sc, si) => {
       const a = Math.max(0, Math.min(0.9, sc.amount));
       // The shade covers the words' own column, widened to fade out: a band straight across the
       // poster would grey the artwork beside them, which is the opposite of what it is for.
@@ -421,11 +428,11 @@ export function sceneTemplate(scene: Scene, id: string, format: FormatId, photos
       stops.push(`rgba(0,0,0,${a}) ${top.toFixed(1)}%`, `rgba(0,0,0,${a}) ${bottom.toFixed(1)}%`);
       if (bottom + fadeY < 100) stops.push(`rgba(0,0,0,0) ${(bottom + fadeY).toFixed(1)}%`);
       const mask = `linear-gradient(to right, transparent 0, #000 ${edge.toFixed(1)}%, #000 ${(100 - edge).toFixed(1)}%, transparent 100%)`;
-      parts.push('<div class="sc-scrim" aria-hidden="true"></div>');
+      parts.push(`<div class="sc-scrim sc-scrim${si}" aria-hidden="true"></div>`);
       css.push(
-        `.sc-scrim { position: absolute; left: ${left.toFixed(1)}%; width: ${span.toFixed(1)}%; top: 0; bottom: 0; background: linear-gradient(to bottom, ${stops.join(', ')}); -webkit-mask-image: ${mask}; mask-image: ${mask}; pointer-events: none; }`
+        `.sc-scrim${si} { position: absolute; left: ${left.toFixed(1)}%; width: ${span.toFixed(1)}%; top: 0; bottom: 0; background: linear-gradient(to bottom, ${stops.join(', ')}); -webkit-mask-image: ${mask}; mask-image: ${mask}; pointer-events: none; }`
       );
-    }
+    });
   }
   else if (bd.kind === 'color') css.push(`#poster { background: ${colorVar(bd.color)}; }`);
   else css.push(`#poster { background: linear-gradient(${Math.round(bd.angle)}deg, ${colorVar(bd.from)}, ${colorVar(bd.to)}); }`);
@@ -732,6 +739,16 @@ const textLayerFor = (scene: Scene, key?: string): TextLayer | undefined => {
  * "auto" colour, then a panel; partners that outweigh the logo get a smaller strip; words that
  * overflow get a taller box; a photo enlarged too much is shown less zoomed. Null if nothing to fix.
  */
+/**
+ * The most of a poster that may be shaded to make words read: a third. Past that the shading is no
+ * longer helping one block read, it is draining the design's own colour, and the design is worth
+ * more than the last point of contrast — especially now that contrast never drops a poster.
+ */
+const SHADE_CEILING = 0.33;
+
+/** How much of the poster the shade bands already cover, 0..1. */
+const shadeShare = (bands: { w: number; h: number }[]): number => bands.reduce((t, b) => t + (b.w * b.h) / 10000, 0);
+
 export function repairScene(scene: Scene, issues: { level: string; code: string; key?: string }[], photos: PhotoInfo[] = []): Scene | null {
   const next: Scene = JSON.parse(JSON.stringify(scene));
   let changed = false;
@@ -758,21 +775,33 @@ export function repairScene(scene: Scene, issues: { level: string; code: string;
       // to shade underneath. The backdrop itself is shaded instead — the same move, over the whole
       // picture — and a hard panel stays what it always was: the last resort, off the artwork.
       if (next.backdrop.kind === 'art') {
-        // The band covers the words wherever they are — an edge-to-middle wash can't darken type
-        // sitting half-way down a poster, which is where a good design often puts it.
-        const pad = 2.5;
-        const y = Math.max(0, t.box.y - pad);
-        const h = Math.min(100 - y, t.box.h + pad * 2);
-        const x = Math.max(0, t.box.x - pad);
-        const w = Math.min(100 - x, t.box.w + pad * 2);
-        if (!next.scrim) next.scrim = { x, w, y, h, amount: 0.55 };
-        else {
-          const from = Math.min(next.scrim.y, y);
-          const to = Math.max(next.scrim.y + next.scrim.h, y + h);
-          const l = Math.min(next.scrim.x, x);
-          const r = Math.max(next.scrim.x + next.scrim.w, x + w);
-          next.scrim = { x: l, w: r - l, y: from, h: to - from, amount: Math.min(0.82, next.scrim.amount + 0.15) };
+        // Colour first. The design chose a colour for these words against this artwork, and letting
+        // the renderer pick light or dark for itself costs the poster nothing. Shading the artwork
+        // changes the design, so it is what comes next, not what comes first.
+        if (t.color !== 'auto') {
+          t.color = 'auto';
+          t.panel = 'none';
+          changed = true;
+          continue;
         }
+        // Then a band of its own behind this block, and only this block. One band that every
+        // failing block widened is what turned a poster with words top and bottom grey from end to
+        // end. There is also a ceiling: past it the artwork matters more than the last point of
+        // contrast, and since contrast no longer drops a design, the poster is simply left as the
+        // design made it.
+        const pad = 2.5;
+        const band = {
+          x: Math.max(0, t.box.x - pad),
+          y: Math.max(0, t.box.y - pad),
+          w: Math.min(100, t.box.w + pad * 2),
+          h: Math.min(100, t.box.h + pad * 2),
+          amount: 0.55
+        };
+        next.scrim = next.scrim || [];
+        const mine = next.scrim.find((b) => b.y <= t.box.y + 1 && b.y + b.h >= t.box.y + t.box.h - 1 && b.x <= t.box.x + 1);
+        if (mine) mine.amount = Math.min(0.78, mine.amount + 0.15);
+        else if (shadeShare(next.scrim) + (band.w * band.h) / 10000 <= SHADE_CEILING) next.scrim.push(band);
+        else continue;
         t.color = 'paper';
         t.panel = 'none';
         changed = true;

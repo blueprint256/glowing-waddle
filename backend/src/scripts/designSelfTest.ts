@@ -689,15 +689,52 @@ async function main() {
     check(
       // The markers are instructions to us, not words on the poster.
       slots.rest.length === 1 && !!slots.logo && slots.partners.length === 2 && slots.partners[0].x < slots.partners[1].x &&
-        // The marked height is kept exactly, and the width opens out for artwork of that height.
-        Math.abs(slots.logo!.h - (36 / 1280) * 100) < 0.01 && slots.logo!.w > slots.logo!.h &&
+        // A logo's size, not a word's. The marker is a label set inside the space it labels, so its
+        // glyph height is a fraction of what the design means the logo to be — taking it literally
+        // once put a partner on the poster at two per cent of its height, a smudge. The slot grows
+        // about the marker's own centre, so it stays exactly where the design placed it.
+        slots.logo!.h >= 5 && slots.logo!.w > slots.logo!.h &&
+        Math.abs(slots.logo!.y + slots.logo!.h / 2 - ((1100 + 36 / 2) / 1280) * 100) < 0.6 &&
         // Wherever the design put it — including high on the poster, nowhere near the foot.
         !!logoOf(marked) && logoOf(marked).box.y < 30 && /design put them/.test(marked?.improvements || '') &&
         // And the fallback, which keeps the design rather than binning it.
         !!missing && Math.abs(logoOf(missing).box.x - RESERVED.band.x) < 0.01 && /band along the foot/.test(missing?.improvements || '') &&
         // The brief asks for word markers, and says why nothing may be drawn around them.
-        /Set the single word LOGO/.test(brief) && /PARTNER 1, PARTNER 2/.test(brief) && /no box, no outline/.test(brief) && /left behind/.test(brief),
+        /Set the single word LOGO/.test(brief) && /PARTNER 1, PARTNER 2/.test(brief) && /no box, no rectangle/.test(brief) && /lands on top of your rectangle/.test(brief),
       `the design marks its own logo slots and they are used where it put them (${logoOf(marked)?.box.y.toFixed(1)}% down)`
+    );
+  }
+
+  // A headline can come back from the reader in pieces — an unusual gap, one line set in another
+  // weight — and the roles fold those pieces into one headline. Every piece's own lines have to come
+  // with it. On the first live run they did not: a headline drawn on five lines came back as three,
+  // the words of three drawn lines were crammed onto one row, and the fitter then shrank the whole
+  // headline about fourfold to make that row fit. The breaks were held, to the wrong pattern.
+  {
+    const mt = (text: string, x: number, y: number, w: number, h: number, size: number, extra: Partial<MeasuredText> = {}): MeasuredText =>
+      ({ text, x, y, width: w, height: h, angle: 0, align: 'left', fontSize: size, lineHeight: 1.2, ...extra }) as MeasuredText;
+    const row = (words: number, width: number, fontSize: number) => ({ words, width, fontSize });
+    const drawn: MeasuredText[] = [
+      mt('CLAUDE', 85, 170, 390, 75, 120, { tier: 'h1', bold: true, color: '#3d5a80', rows: [row(1, 390, 120)] }),
+      mt('AND', 85, 250, 200, 75, 120, { tier: 'h1', bold: true, color: '#d97757', rows: [row(1, 200, 120)] }),
+      mt('BLUEPRINT JOIN FORCES', 85, 330, 460, 230, 118, { tier: 'h1', bold: true, color: '#3d5a80', rows: [row(1, 460, 118), row(1, 300, 118), row(1, 340, 118)] })
+    ];
+    const sc = measuredScene({
+      texts: drawn,
+      imageWidth: 1024,
+      imageHeight: 1280,
+      copy: { headline: 'Claude and Blueprint *join forces*' },
+      kit,
+      partners: 0
+    });
+    const head = (sc?.layers || []).find((l) => l.type === 'text' && l.role === 'headline') as any;
+    const lines = (sc?.copy.headline || '').split('\n');
+    check(
+      lines.length === 5 && head?.breaks === 5 &&
+        // The words themselves are untouched, and the emphasis closes and reopens across the break.
+        lines.join(' ').replace(/\*/g, '') === 'Claude and Blueprint join forces' &&
+        lines.slice(-2).every((l) => /^\*[^*]+\*$/.test(l)),
+      `a headline folded from three measured blocks is still set on all five lines it was drawn on (${lines.map((l) => l.replace(/\*/g, '')).join(' / ')})`
     );
   }
 
@@ -878,25 +915,62 @@ async function main() {
       layers: [T('headline', { x: 6, y, w: 80, h: 16 }, { color: 'paper' }), logo({ x: 6, y: 86, w: 30, h: 8 })],
       copy: { headline: 'Make something with AI' }
     });
-    const mid = repairScene(art(42), [{ level: 'error', code: 'contrast', key: 'headline' }])!;
-    const again = repairScene(mid, [{ level: 'error', code: 'contrast', key: 'headline' }])!;
+    const contrast = (key: string) => [{ level: 'error', code: 'contrast', key }];
+    // Colour first: letting the renderer pick light or dark costs the design nothing, so it comes
+    // before touching the artwork at all.
+    const colored = repairScene(art(42), contrast('headline'))!;
+    const mid = repairScene(colored, contrast('headline'))!;
+    const again = repairScene(mid, contrast('headline'))!;
     const flat = art(42);
     flat.backdrop = { kind: 'color', color: 'paper' };
-    const plain = repairScene(flat, [{ level: 'error', code: 'contrast', key: 'headline' }])!;
+    const plain = repairScene(flat, contrast('headline'))!;
     const tpl = sceneTemplate(mid, 'scrim', 'portrait');
     const head = (x: Scene) => x.layers.find((l) => l.type === 'text') as any;
+    const band = mid.scrim![0];
     check(
-      // The band covers the words, wherever down the poster they are.
-      !!mid.scrim && mid.scrim.y < 42 && mid.scrim.y + mid.scrim.h > 58 &&
+      // Nothing is shaded until the colour has been tried.
+      head(colored).color === 'auto' && !colored.scrim &&
+        // Then a band covering the words, wherever down the poster they are.
+        mid.scrim!.length === 1 && band.y < 42 && band.y + band.h > 58 &&
         // It covers the words' own column, not the whole width: a band straight across would grey
         // the artwork beside them, which is the opposite of what it is for.
-        mid.scrim.x < 6 && mid.scrim.x + mid.scrim.w < 92 &&
+        band.x < 6 && band.x + band.w < 92 &&
         (!head(mid).panel || head(mid).panel === 'none') && head(mid).color === 'paper' &&
-        again.scrim!.amount > mid.scrim!.amount && !plain.scrim &&
+        again.scrim![0].amount > band.amount && again.scrim!.length === 1 && !plain.scrim &&
         /sc-scrim/.test(tpl.html) && /linear-gradient\(to bottom/.test(tpl.css) && /rgba\(0,0,0,0\)/.test(tpl.css) && /mask-image/.test(tpl.css) &&
         tpl.html.indexOf('sc-art') < tpl.html.indexOf('sc-scrim'),
-      `words that don’t read get the artwork shaded under them, not a panel over it (${mid.scrim!.y.toFixed(0)}–${(mid.scrim!.y + mid.scrim!.h).toFixed(0)}%, ${mid.scrim!.amount} → ${again.scrim!.amount})`
+      `colour is tried first, then the artwork is shaded under those words alone (${band.y.toFixed(0)}–${(band.y + band.h).toFixed(0)}%, ${band.amount} → ${again.scrim![0].amount})`
     );
+
+    // One band that every failing block widened is what turned a poster with words at the top and
+    // words at the foot grey from end to end. Each block gets its own, and past a third of the
+    // poster nothing more is shaded — the design is worth more than the last point of contrast.
+    {
+      const many: Scene = {
+        version: 2,
+        aspect: A,
+        backdrop: { kind: 'art' },
+        layers: [
+          T('headline', { x: 6, y: 8, w: 80, h: 14 }, { color: 'auto' }),
+          T('subhead', { x: 6, y: 40, w: 80, h: 10 }, { color: 'auto' }),
+          T('cta', { x: 6, y: 78, w: 80, h: 10 }, { color: 'auto' })
+        ],
+        copy: { headline: 'Make something with AI', subhead: 'Come along', cta: 'RSVP' }
+      };
+      const all = repairScene(many, [
+        { level: 'error', code: 'contrast', key: 'headline' },
+        { level: 'error', code: 'contrast', key: 'subhead' },
+        { level: 'error', code: 'contrast', key: 'cta' }
+      ])!;
+      const bands = all.scrim || [];
+      const covered = bands.reduce((t, b) => t + (b.w * b.h) / 10000, 0);
+      const spread = bands.length ? Math.max(...bands.map((b) => b.y + b.h)) - Math.min(...bands.map((b) => b.y)) : 0;
+      const union = bands.length ? bands.every((b) => b.h < 20) : false;
+      check(
+        bands.length >= 2 && union && covered <= 0.34 && spread > 50,
+        `words top and bottom get a band each, never one wash between them (${bands.length} bands over ${spread.toFixed(0)}% of the poster, ${(covered * 100).toFixed(0)}% shaded)`
+      );
+    }
   }
 
   // Repairs: unreadable words get "auto", then a panel; partners that outweigh the logo get smaller.

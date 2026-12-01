@@ -236,7 +236,7 @@ export function posterPrompt(a: PosterAsk): string {
     'WHERE THE LOGOS GO — you decide, and you mark it',
     `  ${a.partners ? `There are ${1 + a.partners} logos to place: the organisation's own, and ${a.partners} partner logo${a.partners === 1 ? '' : 's'}.` : "There is one logo to place: the organisation's own."} The real files are dropped in afterwards, so do not draw them — but you are the one composing this poster, so you choose where they sit and how large they are, and you tell us where by setting a word there:`,
     `  Set the single word LOGO where the organisation's own logo belongs, at the height you want that logo to be.${a.partners ? ` Then set ${a.partners === 1 ? 'the words PARTNER 1' : Array.from({ length: a.partners }, (_, i) => `PARTNER ${i + 1}`).join(', ')} where the partner logo${a.partners === 1 ? '' : 's'} belong${a.partners === 1 ? 's' : ''}, each at the height you want it, in a row or however your composition wants them.` : ''}`,
-    '  Those words are a marker and nothing else, so set them as plain, unstyled type. Draw no box, no outline, no rule, no frame and no circle around them, and no shape underneath them — the words themselves will be removed and the real artwork put in their place, and anything drawn around them would be left behind on the poster.',
+    '  CRITICAL — the markers are bare words on the background, nothing more. Each marker is plain unstyled type sitting directly on whatever is already behind it. Give it NO container of any kind: no box, no rectangle, no block, no tag, no chip, no badge, no button, no panel, no plate, no card, no outline, no border, no rule, no underline, no circle, no highlight and no block of colour behind it. Only the letters are taken off the poster afterwards; a shape drawn around a marker stays there for good, and the real logo then lands on top of your rectangle. If you find yourself giving a marker a background to sit on, do not — set the word on the artwork as it is.',
     '  Keep each marker clear of the headline and of fine detail, give it room to breathe, and leave the area behind it calm enough that a logo dropped there reads cleanly.',
     '  Draw no logo, emblem, wordmark, badge, seal or monogram of any kind, anywhere. No watermark, no signature, no mock-up frame, no border around the poster, no other organisation’s branding.',
     '',
@@ -326,6 +326,30 @@ const DETAIL_RE = /\d|\b(mon|tue|wed|thu|fri|sat|sun|jan|feb|mar|apr|may|jun|jul
  * are the details, and a short line near the foot is the button. Nothing here invents a position —
  * it only decides which measurement each piece of our copy belongs in.
  */
+/**
+ * Several measured blocks folded into the one thing they are, in the order they were drawn.
+ *
+ * The reader joins the lines of a paragraph where it can see they belong together, but a headline
+ * can still come back in pieces — an unusual gap between two lines, one line set in a different
+ * weight — and the roles then fold those pieces into one headline. Every piece's own lines have to
+ * come with it: they are the shape the headline was composed in, and dropping them re-wraps the very
+ * words this engine exists to set as drawn.
+ */
+function foldBlocks(blocks: MeasuredText[]): MeasuredText {
+  const order = blocks.slice().sort((a, b) => a.y - b.y || a.x - b.x);
+  // The largest piece leads: it carries the size, the colour and the face the headline was set in.
+  const lead = order.reduce((a, b) => (b.fontSize > a.fontSize ? b : a), order[0]);
+  return {
+    ...lead,
+    text: order.map((m) => m.text).filter(Boolean).join(' '),
+    x: Math.min(...order.map((m) => m.x)),
+    y: Math.min(...order.map((m) => m.y)),
+    width: Math.max(...order.map((m) => m.x + m.width)) - Math.min(...order.map((m) => m.x)),
+    height: Math.max(...order.map((m) => m.y + m.height)) - Math.min(...order.map((m) => m.y)),
+    rows: order.flatMap((m) => m.rows || [{ words: m.text.trim() ? m.text.trim().split(/\s+/).length : 0, width: m.width, fontSize: m.fontSize }])
+  };
+}
+
 export function assignRoles(texts: MeasuredText[], want: Want, imgW: number, imgH: number, reserve: Box | null = RESERVED.band): Placed[] {
   const pool = texts
     // Words inside a reserved strip are dropped: that area belongs to the real logo files. There is
@@ -344,8 +368,14 @@ export function assignRoles(texts: MeasuredText[], want: Want, imgW: number, img
     const m = pool[i];
     if (m.tier && m.tier === head.tier && m.fontSize >= head.fontSize * 0.7) carryOn.push(...pool.splice(i, 1));
   }
+  // Folded in the order they were drawn, carrying every block's lines with them. Keeping only the
+  // first block's lines was costing the headline its shape: a headline drawn on five lines came back
+  // as three, the words of two drawn lines were crammed onto one, and the fitter then had to shrink
+  // the whole headline several times over to make that one row fit. The breaks were being held —
+  // to the wrong pattern.
+  const headline = carryOn.length ? foldBlocks([head, ...carryOn]) : head;
   const headBox = carryOn.length ? mergeBox([head, ...carryOn].map((m) => toBox(m, imgW, imgH))) : toBox(head, imgW, imgH);
-  const out: Placed[] = [{ role: 'headline', box: headBox, m: head, lines: 1 + carryOn.length }];
+  const out: Placed[] = [{ role: 'headline', box: headBox, m: headline, lines: headline.rows?.length || 1 + carryOn.length }];
   const headTop = Math.min(head.y, ...carryOn.map((m) => m.y)) / imgH;
   const headBottom = Math.max(head.y + head.height, ...carryOn.map((m) => m.y + m.height)) / imgH;
   const left = pool;
@@ -420,18 +450,34 @@ export interface Slots {
   rest: MeasuredText[];
 }
 
+/**
+ * How much taller a logo stands than the marker word that named its place.
+ *
+ * The marker is a word, and a word's measured box is its glyphs: the design sets it small inside the
+ * space it means for the logo, the way a label sits inside the area it labels. Taking the glyph
+ * height as the logo's height made every logo a fraction of its intended size — on the first run a
+ * partner came out at two per cent of the poster, a smudge. The marker's centre is the slot's
+ * centre; this is how far it reaches from it.
+ */
+const SLOT_HEIGHT = 2.4;
+
+/** The least of a poster a logo may be given, whatever the marker measured: the checks' own floor. */
+const SLOT_MIN_H = 5;
+
 /** A logo needs height and a side to sit on; the marker gives both. Width is room to fit into. */
 function slotBox(m: MeasuredText, imgW: number, imgH: number): Box {
   // The raw measurement, not the padded one a line of words gets: that padding exists because the
-  // brand's own typeface has its own widths, and a logo file has no typeface to go wrong. The height
-  // the marker was set at is the height the design asked the logo to be, so it is kept exactly.
+  // brand's own typeface has its own widths, and a logo file has no typeface to go wrong.
   const b = { x: (m.x / imgW) * 100, y: (m.y / imgH) * 100, w: (m.width / imgW) * 100, h: (m.height / imgH) * 100 };
+  // Grown about the marker's own centre, so the slot stays where the design put it.
+  const h = Math.min(30, Math.max(SLOT_MIN_H, b.h * SLOT_HEIGHT));
+  const y = Math.max(0, Math.min(100 - h, b.y + b.h / 2 - h / 2));
   // The marker is one short word, so its own width says nothing about how wide the artwork is. The
   // box is opened out to the side the marker was set from, as wide as a wordmark of that height
   // could need, and the renderer fits the real file inside it without distorting it.
-  const wide = Math.min(92, Math.max(b.w, b.h * 4));
+  const wide = Math.min(92, Math.max(b.w, h * 3));
   const x = m.align === 'center' ? b.x + b.w / 2 - wide / 2 : m.align === 'right' ? b.x + b.w - wide : b.x;
-  return { x: Math.max(4, Math.min(96 - wide, x)), y: b.y, w: wide, h: b.h };
+  return { x: Math.max(2, Math.min(98 - wide, x)), y, w: wide, h };
 }
 
 export function readSlots(texts: MeasuredText[], imgW: number, imgH: number): Slots {
