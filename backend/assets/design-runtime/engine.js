@@ -321,7 +321,11 @@
       if (score > bestScore) { bestScore = score; best = { v: v, share: ok }; }
     });
     if (!best) return null;
-    if (best.share >= 0.8) return { v: best.v, plate: null };
+    // A plate is a shape this engine adds to a design that did not have one, so it is a last resort
+    // and not a precaution. `ok` is the share of the mark's outline reaching 3:1 against the ground,
+    // which is WCAG's own bar for a graphic: once most of the outline clears it the mark reads, and
+    // demanding four fifths put a white rectangle behind a logo sitting perfectly legibly on cream.
+    if (best.share >= 0.5) return { v: best.v, plate: null };
     // Nothing reads: the supplied colour version on the plate it reads on.
     var sup = variants.filter(function (v) { return !v.derived; });
     var v0 = sup.filter(function (v) { return v.variant === 'color'; })[0] || sup[0] || best.v;
