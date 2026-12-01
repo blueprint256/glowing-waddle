@@ -757,6 +757,14 @@ async function main() {
     } as unknown as Scene;
     (legacy.layers[0] as TextLayer).panel = 'none';
     const brought = oldScene(legacy);
+    // The two halves are undone independently. Once the shade has been dropped, the colour is the
+    // only trace left, and tying the one to the other left a poster with white words on a pale
+    // background — worse than the grey they came from.
+    const { scrim: _gone, ...noShade } = brought as Scene & { scrim?: unknown };
+    void _gone;
+    const second = oldScene({ ...(noShade as Scene), layers: [{ ...(legacy.layers[0] as TextLayer), color: 'paper', panel: 'none' }] });
+    // A flat dark poster keeps its paper words: nothing was ever washed there.
+    const dark = oldScene({ version: 2, aspect: A, backdrop: { kind: 'color', color: 'ink' }, layers: [{ ...(legacy.layers[0] as TextLayer), color: 'paper', panel: 'none' }], copy: { headline: 'x' } });
     const tpl = sceneTemplate(brought, 'legacy', 'portrait');
     const kept = sceneTemplate(legacy, 'legacy', 'portrait');
     check(
@@ -765,6 +773,8 @@ async function main() {
         // the shade and keeping the colour would leave white words on a pale background, which is
         // worse than what we started with, so those words choose light or dark for themselves again.
         (brought.layers[0] as TextLayer).color === 'auto' &&
+        (second.layers[0] as TextLayer).color === 'auto' &&
+        (dark.layers[0] as TextLayer).color === 'paper' &&
         // And the old shape never throws on its way through, however it is reached.
         !!kept.html && typeof kept.css === 'string',
       'a poster from an older engine still opens, loses the wash painted over its artwork, and keeps its words readable'

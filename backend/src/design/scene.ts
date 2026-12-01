@@ -771,17 +771,22 @@ export function templateForDoc(doc: DesignDoc, format?: FormatId): DesignTemplat
  * keeping it would preserve damage we have since decided was ours and not the design's.
  */
 export function oldScene(scene: Scene): Scene {
-  if (!scene.scrim) return scene;
+  // The old repair did two things together: it darkened the artwork, and it set the words on it to
+  // paper with no panel. Both are undone here, and independently of each other — once the shade has
+  // been dropped the colour is the only trace left, and tying the one to the other left a poster
+  // with white words on a pale background, which is worse than the grey they came from.
+  //
+  // Paper words with no panel over artwork is the repair's own signature and nothing else writes
+  // it: nothing in this engine sets a colour on a measured block any more, and the plain poster
+  // built in code pairs no-panel with auto. Their drawn colour cannot be recovered, because the
+  // repair overwrote it, and that it could is one of the reasons it is gone.
+  const washed = scene.backdrop.kind === 'art';
+  const layers = washed
+    ? scene.layers.map((l) => (l.type === 'text' && l.color === 'paper' && l.panel === 'none' ? { ...l, color: 'auto' as const } : l))
+    : scene.layers;
+  if (!scene.scrim && layers === scene.layers) return scene;
   const { scrim, ...rest } = scene as Scene & { scrim?: unknown };
   void scrim;
-  // The old repair did two things together: it darkened the artwork and it set the words on it to
-  // paper, with no panel. Dropping the shade and keeping the colour leaves white words on a pale
-  // background, which is worse than what we started with — so the words it recoloured go back to
-  // choosing light or dark for themselves. Their drawn colour cannot be recovered: the repair
-  // overwrote it, and that it could is one of the reasons it is gone.
-  const layers = rest.layers.map((l) =>
-    l.type === 'text' && l.color === 'paper' && l.panel === 'none' ? { ...l, color: 'auto' as const } : l
-  );
   return { ...rest, layers } as Scene;
 }
 
