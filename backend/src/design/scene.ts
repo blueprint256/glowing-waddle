@@ -774,7 +774,15 @@ export function oldScene(scene: Scene): Scene {
   if (!scene.scrim) return scene;
   const { scrim, ...rest } = scene as Scene & { scrim?: unknown };
   void scrim;
-  return rest as Scene;
+  // The old repair did two things together: it darkened the artwork and it set the words on it to
+  // paper, with no panel. Dropping the shade and keeping the colour leaves white words on a pale
+  // background, which is worse than what we started with — so the words it recoloured go back to
+  // choosing light or dark for themselves. Their drawn colour cannot be recovered: the repair
+  // overwrote it, and that it could is one of the reasons it is gone.
+  const layers = rest.layers.map((l) =>
+    l.type === 'text' && l.color === 'paper' && l.panel === 'none' ? { ...l, color: 'auto' as const } : l
+  );
+  return { ...rest, layers } as Scene;
 }
 
 // --------------------------------------------------------------------------------------- repairs

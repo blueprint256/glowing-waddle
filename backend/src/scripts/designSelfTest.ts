@@ -755,14 +755,19 @@ async function main() {
       copy: { headline: 'Made by an older engine' },
       scrim: { x: 2.7, w: 75.4, y: 18.3, h: 81.2, amount: 0.7 }
     } as unknown as Scene;
+    (legacy.layers[0] as TextLayer).panel = 'none';
     const brought = oldScene(legacy);
     const tpl = sceneTemplate(brought, 'legacy', 'portrait');
     const kept = sceneTemplate(legacy, 'legacy', 'portrait');
     check(
       !brought.scrim && !/sc-scrim/.test(tpl.html) &&
+        // The old repair darkened the artwork and set the words on it to paper, together. Dropping
+        // the shade and keeping the colour would leave white words on a pale background, which is
+        // worse than what we started with, so those words choose light or dark for themselves again.
+        (brought.layers[0] as TextLayer).color === 'auto' &&
         // And the old shape never throws on its way through, however it is reached.
         !!kept.html && typeof kept.css === 'string',
-      'a poster from an older engine still opens, and loses the wash that was painted over its artwork'
+      'a poster from an older engine still opens, loses the wash painted over its artwork, and keeps its words readable'
     );
   }
 

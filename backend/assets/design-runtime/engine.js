@@ -313,7 +313,11 @@
     variants.forEach(function (v) {
       var well = readShare(v, ground, 4.5);
       var ok = readShare(v, ground, 3);
-      var score = (v.derived ? 0 : 12) + (well >= 0.8 ? 10 : 0) + (ok >= 0.8 ? 8 : 0) + ok * 2 + (v.variant === 'color' ? 0.5 : 0);
+      // A version the brand supplied always beats one we derived from it \u2014 a mark stripped of its
+      // brand colour is not a better outcome. Among the supplied ones, how well it reads decides,
+      // and decisively: the old scoring separated two supplied versions by less than two points, so
+      // a white wordmark could win on a cream ground and vanish into it. Colour only breaks a tie.
+      var score = (v.derived ? 0 : 1000) + ok * 100 + (well >= 0.8 ? 10 : 0) + (v.variant === 'color' ? 1 : 0);
       if (score > bestScore) { bestScore = score; best = { v: v, share: ok }; }
     });
     if (!best) return null;
