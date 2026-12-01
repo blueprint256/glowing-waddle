@@ -117,6 +117,11 @@ export interface TextLayer {
    * of re-wrapping the words to whatever fits.
    */
   breaks?: number;
+  /** Details only: each line's own size (hundredths of the short side) and colour, as drawn. */
+  lineSizes?: number[];
+  lineColors?: (ColorRole | string | undefined)[];
+  /** Details only: set as plain lines, without the icons the design never drew. */
+  plain?: boolean;
   /** Set at less than full strength, as measured. */
   opacity?: number;
 }
@@ -528,7 +533,7 @@ export function sceneTemplate(scene: Scene, id: string, format: FormatId, photos
         const lh = layer.lineHeight && layer.lineHeight > 0.7 && layer.lineHeight < 3 ? layer.lineHeight : layer.role === 'headline' ? 1.02 : 1.25;
         parts.push(`<div class="sc-r ${c}" data-fit-box${personOk}><${tr.tag} data-field="${tr.field}" data-fit data-min="${min.toFixed(2)}" data-max="${max.toFixed(2)}" data-lines="${layer.breaks || layer.lines || 2}" data-fit-order="${tr.order}"${toneAttr} style="line-height:${lh}"></${tr.tag}></div>`);
       } else if (layer.role === 'details') {
-        parts.push(`<div class="sc-r ${c}"${toneAttr} data-details><template><div class="d-detail sc-detail"><span data-detail-icon></span><span data-detail-text></span></div></template></div>`);
+        parts.push(`<div class="sc-r ${c}"${toneAttr} data-details><template><div class="d-detail sc-detail">${layer.plain ? '' : '<span data-detail-icon></span>'}<span data-detail-text></span></div></template></div>`);
         // As large as reads well: one line per detail, or two when the box is tall enough and that
         // makes the words bigger. Sizes in cqw (the poster's width), from the box's height and width.
         const n = Math.max(1, details);
@@ -541,6 +546,14 @@ export function sceneTemplate(scene: Scene, id: string, format: FormatId, photos
         const size = layer.size ? Math.min(layer.size, Math.max(one, two) * 1.3) : Math.max(one, two);
         css.push(`.${c} { gap: ${(per * 0.18).toFixed(2)}cqw; } .${c} .sc-detail { display: flex; align-items: flex-start; gap: 0.5em; font-family: var(--f-display); font-weight: 700; font-size: clamp(2.1cqmin, ${size.toFixed(2)}cqw, 4.8cqmin); line-height: 1.18; justify-content: ${align};${layer.upper ? ' text-transform: uppercase;' : ''} } .${c} .sc-detail svg { margin-top: 0.1em; }`);
         css.push(`.${c} .sc-detail svg { width: 1em; height: 1em; flex: none; }`);
+        // Each line as it was drawn: its own size and colour, so the date can stay the large line it
+        // was designed to be and the place the small one.
+        (layer.lineSizes || []).forEach((v, i) => {
+          const tone = layer.lineColors?.[i];
+          css.push(
+            `.${c} .sc-detail:nth-child(${i + 1}) { font-size: ${Math.max(1.2, v).toFixed(2)}cqw;${tone ? ` color: ${colorVar(tone)};` : ''} }`
+          );
+        });
       } else if (layer.role === 'badge') {
         parts.push(`<div class="sc-r ${c}" data-badge style="align-items:center;text-align:center"><span data-badge-top></span><span data-badge-main style="font-size:2.2em;line-height:1;font-weight:900"></span><span data-badge-bottom></span></div>`);
         css.push(`.${c} { font-family: var(--f-display); font-weight: 700; font-size: ${Math.max(2.4, Math.min(5, b.h * 0.18))}cqmin; text-transform: uppercase; }`);

@@ -56,6 +56,18 @@ Once per run, then once per option (`services/designPoster.ts`, `design/poster.t
    afterwards, its posters read as designed; and because a fresh direction goes in with every
    option, no two are alike.
 
+   **It is told what the type will be.** The real typeface goes in afterwards, at the size and in the
+   place the design drew, and our words keep the lines they were drawn on and come down in size
+   until they fit. So a headline drawn in a narrow grotesque and set in a wide serif comes out a good
+   deal smaller than intended — the first live run lost half its headline that way. The brief names
+   the brand's faces and describes their shape, so the design is drawn for type that will fit it.
+
+   Every direction it can be given is one this engine can reproduce. Four were taken out after the
+   first runs: a headline breaking out past the edge (words off the poster, which drops the design),
+   one word far larger than the rest (sizes inside a line, which the headline can't hold yet),
+   lettering drawn as the artwork (letterforms no font can stand in for), and a badge or oversized
+   punctuation mark (type the measurement erases, with no words of ours to put back).
+
    **It marks where the logos go.** The model that composed the poster knows where a logo belongs in
    it; a strip along the foot, decided before the poster existed, does not. So it is told how many
    logos there are — the organisation's own, and each partner — and asked to set the single word
@@ -105,10 +117,11 @@ Once per run, then once per option (`services/designPoster.ts`, `design/poster.t
    about — the colour was changed, and the artwork was shaded to compensate for having changed it.
 
    Each box is given a little headroom and the renderer sets the words at the measured size, coming
-   down from it only where the brand's own typeface needs the room. The details are one layer set at
-   one size, so they take the smallest of their measured sizes: the design's hierarchy between date,
-   time and place is lost, which that layer cannot hold anyway, but the stack keeps the footprint it
-   was given instead of collapsing to fit its longest line.
+   down from it only where the brand's own typeface needs the room. Words drawn in capitals are set
+   in capitals — a design draws them with the letters themselves rather than with a style, so this
+   is read from the drawn letters. The facts are set as the hierarchy they were drawn as: each line
+   at its own measured size and in its own colour, the date large and the place small, and without
+   the calendar, clock and pin icons the plain poster uses, which a measured design never drew.
 
    **The line breaks are kept.** A poster's line breaks are composition, not fitting: a headline
    drawn as "A SUMMER / WORTH REMEMBERING" was composed that way, and the break after "summer" gives

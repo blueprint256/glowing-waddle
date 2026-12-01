@@ -4,7 +4,7 @@ import { uploadBufferToS3 } from '../utils/s3Service';
 import { callClaudeTool, DESIGN_MODELS } from '../design/claude';
 import { brandText, copyWithoutAI } from '../design/brief';
 import { cleanCopy, sceneDoc, sceneTemplate, separateText, keepGutters, brandColors, type SceneDoc } from '../design/scene';
-import { COPY_SYSTEM, COPY_TOOL, POSTER, composeDirection, copyPrompt, directionName, directionText, measuredScene, posterPrompt, brandFontShare } from '../design/poster';
+import { COPY_SYSTEM, COPY_TOOL, POSTER, composeDirection, copyPrompt, directionName, directionText, measuredScene, posterPrompt, brandFontShare, typeBrief } from '../design/poster';
 import { brandFamilyNames, brandFontFiles } from './designFonts';
 import { inkFromDesign } from './designInk';
 import { FAL_MODELS, FAL_PRICES, layerizeText, seedreamPoster, shapeOf, type BrandFontFile } from './falService';
@@ -147,7 +147,8 @@ async function onePoster(a: OneAsk): Promise<PosterOption | null> {
         photos: a.refs.length,
         inventPhoto: !a.refs.length && !!input.inventPhoto,
         partners: input.sponsors.length,
-        direction: input.note ? `${input.note}\n  ${directionText(direction)}` : directionText(direction)
+        direction: input.note ? `${input.note}\n  ${directionText(direction)}` : directionText(direction),
+        type: typeBrief(input.kit)
       }),
       width: POSTER.width,
       height: POSTER.height,

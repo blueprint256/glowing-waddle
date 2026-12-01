@@ -24,7 +24,8 @@ import { callClaudeTool } from '../design/claude';
 import { copyWithoutAI, factsInBrief, voiceText } from '../design/brief';
 import { FONT_DIR, fontFormatOf, fontStack, customFontFaceCss } from '../design/fonts';
 import { buildPage } from '../design/page';
-import { COPY_TOOL, DIRECTION, RESERVED, composeDirection, copyPrompt, directionText, brandFontShare, lockBreaks, measuredScene, posterPrompt, readSlots, sameWords, shareWords, snapColor } from '../design/poster';
+import { COPY_TOOL, DIRECTION, RESERVED, composeDirection, copyPrompt, directionText, brandFontShare, lockBreaks, measuredScene, posterPrompt, readSlots, sameWords, shareWords, snapColor, typeBrief } from '../design/poster';
+import { drawnInCapitals } from '../design/measuredText';
 import { replication, replicationNote } from '../design/replication';
 import { boxPixels, inkFromPixels } from '../design/inkColour';
 import { BROKEN, brokenIssues, isBroken } from '../design/checks';
@@ -867,6 +868,41 @@ async function main() {
         sameWords('18 Dec 2026', '18 DEC 2026') === 1 && sameWords('6:00 pm', '18 DEC 2026') < 0.55 &&
         sameWords('', 'anything') === 0,
       `each field is set where its own words were drawn (subhead at ${at('subhead')?.box.y.toFixed(0)}%, facts at ${at('details')?.box.y.toFixed(0)}%)`
+    );
+    // The facts are a hierarchy as drawn — the date large, the place small — each in its own
+    // colour and with no icons the design never had. One size for all of them flattened it, and
+    // the calendar, clock and pin were ours, added to a design that drew none of them.
+    const d = at('details');
+    const tpl = sc ? sceneTemplate(sc, 'facts', 'portrait') : null;
+    check(
+      d?.plain === true && d?.lineSizes?.length === 3 &&
+        Math.abs(d.lineSizes[0] - (44 / 1024) * 100) < 0.05 && Math.abs(d.lineSizes[2] - (16 / 1024) * 100) < 0.05 &&
+        JSON.stringify(d.lineColors) === '["secondary","ink","ink"]' &&
+        !!tpl && !/data-detail-icon/.test(tpl.html) && /sc-detail:nth-child\(1\) \{ font-size: 4\.30cqw; color: var\(--c-secondary\)/.test(tpl.css),
+      `each fact is set at the size and in the colour it was drawn, without invented icons (${d?.lineSizes?.map((v: number) => v.toFixed(1)).join(' / ')})`
+    );
+  }
+
+  // Capitals, and the brand's type. A design draws capitals with the letters themselves, not a
+  // style, so the measurement's transform misses them; and a design drawn in a face of a different
+  // shape from the brand's loses either way, since our words keep the lines they were drawn on and
+  // come down in size until they fit. So the designer is told what the type will be.
+  {
+    const brief = typeBrief({
+      ...kit,
+      fonts: { display: 'fraunces', text: 'inter' },
+      customFonts: [{ id: 'custom-abcdef12', name: 'House Serif', category: 'serif', files: [{ url: 'x', style: 'normal', weight: '400', format: 'woff2' }, { url: 'y', style: 'normal', weight: '600', format: 'woff2' }] }]
+    } as any);
+    const light = typeBrief({ ...kit, fonts: { display: 'custom-abcdef12', text: 'inter' }, customFonts: [{ id: 'custom-abcdef12', name: 'House Serif', category: 'serif', files: [{ url: 'x', style: 'normal', weight: '600', format: 'woff2' }] }] } as any);
+    const flat = Object.values(DIRECTION).flat();
+    check(
+      drawnInCapitals('CLAUDE AND BLUEPRINT') && drawnInCapitals('6:00 PM') && !drawnInCapitals('Come to the launch') && !drawnInCapitals('6:00') &&
+        /set in Fraunces: a serif/.test(brief) && /narrower face than this/.test(brief) && !/ultra-black/.test(brief) && /Inter: a sans-serif/.test(brief) &&
+        /Its heaviest weight is bold/.test(light) &&
+        /THE TYPE\n  The headline will be set in/.test(posterPrompt({ copy: { headline: 'x' }, brandName: 'x', colors: brandColors(kit), photos: 0, partners: 0, type: brief })) &&
+        // Directions the engine can't reproduce are not asked for.
+        !flat.some((x) => /past the edge|one word far larger|lettering itself is the artwork|badge or seal|oversized piece of punctuation/.test(x)),
+      'capitals are read from the drawn letters, the designer is told the brand\u2019s type, and nothing unbuildable is asked for'
     );
   }
 

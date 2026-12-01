@@ -1,4 +1,5 @@
 import type { MeasuredRow, MeasuredText } from './measuredText';
+import { fontById } from './fonts';
 import type { Box, ColorRole, Scene, SceneLayer, TextLayer } from './scene';
 import { brandColors } from './scene';
 import type { BrandKit, DesignText } from './types';
@@ -115,8 +116,68 @@ export interface PosterAsk {
   partners: number;
   /** The composed direction for this option, written out (DIRECTION below). */
   direction?: string;
+  /** What the brand's typefaces look like, written for the designer (typeBrief below). */
+  type?: string;
 }
 
+/** What a kind of typeface looks like, in the words a designer would draw from. */
+const FACE_SHAPE: Record<string, string> = {
+  serif: 'a serif \u2014 letters with small finishing strokes at their ends, of ordinary width, with a clear contrast between thick and thin strokes',
+  sans: 'a sans-serif of ordinary width \u2014 plain strokes, no finishing strokes, round letters genuinely round',
+  condensed: 'a condensed sans-serif \u2014 tall, narrow letters set close together',
+  display: 'a display face with a strong character of its own',
+  script: 'a script \u2014 joined, hand-drawn letters'
+};
+
+/** The heaviest weight a set of font files offers, from their declared weights. */
+function heaviest(files: { weight?: string }[] = []): number {
+  let most = 0;
+  for (const f of files) for (const w of String(f.weight || '400').match(/\d+/g) || []) most = Math.max(most, Number(w));
+  return most || 400;
+}
+
+/**
+ * The brand's typefaces, described for the designer.
+ *
+ * The real typeface is set in afterwards, into the places and at the sizes the design drew. A design
+ * drawn in a face of a different shape therefore loses either way: our words keep the lines they
+ * were drawn on and come down in size until they fit, so a headline drawn in a narrow grotesque and
+ * set in a wide serif comes out a good deal smaller than the design intended \u2014 which is what
+ * happened on the first live run. Telling the designer what the type will be lets it draw letters
+ * of the right shape and width in the first place, so the type that goes in fits the room left for it.
+ */
+export function typeBrief(kit: BrandKit): string {
+  const describe = (id: string | undefined): { name: string; shape: string; most: number } | null => {
+    if (!id) return null;
+    const custom = (kit.customFonts || []).find((f) => f.id === id);
+    const found = custom || fontById(id);
+    if (!found) return null;
+    const name = custom ? custom.name : (found as { family: string }).family;
+    return { name, shape: FACE_SHAPE[found.category] || FACE_SHAPE.sans, most: heaviest(found.files as { weight?: string }[]) };
+  };
+  const display = describe(kit.fonts?.display);
+  const text = describe(kit.fonts?.text);
+  if (!display && !text) return '';
+  const lines: string[] = [];
+  if (display) {
+    lines.push(
+      `  The headline will be set in ${display.name}: ${display.shape}. Draw the headline in letters of that shape and width \u2014 the real typeface goes in afterwards at the size and in the place you draw, so if you draw a narrower face than this, the real one has to come out smaller to fit.${display.most < 800 ? ' Its heaviest weight is bold; do not draw an ultra-black weight it cannot match.' : ''}`
+    );
+  }
+  if (text && (!display || text.name !== display.name)) lines.push(`  The smaller lines will be set in ${text.name}: ${text.shape}.`);
+  return lines.join('\n');
+}
+
+/*
+ * What is not on these lists, and why: every direction here has to be one this engine can reproduce,
+ * because the design is drawn first and the real type set into it afterwards. Four were taken out
+ * after the first live runs. A headline breaking out past the edge is words off the poster, which
+ * drops the design outright. One word far larger than the rest asks for sizes inside a line, which
+ * the headline cannot hold yet. Lettering drawn as the artwork is letterforms no font can stand in
+ * for. And a badge or an oversized punctuation mark is type the measurement takes off the picture
+ * with no words of ours to put back. Asking for any of them traded a striking design for a poster
+ * that could not be built from it.
+ */
 /**
  * Where a poster's look comes from.
  *
@@ -138,7 +199,6 @@ export const DIRECTION: Record<string, string[]> = {
     'cut-paper collage — torn and layered shapes with real depth between them',
     'a retro print piece — two-colour risograph, slight misregistration, visible ink',
     'high-fashion minimalism — enormous space, small precise type, one striking image',
-    'an expressive type poster where the lettering itself is the artwork',
     'documentary photography led, the way a good charity annual report looks',
     'constructivist — strong diagonals, geometric blocks, revolutionary poster energy',
     'warm and hand-made — the feel of something printed by people who care about it'
@@ -149,9 +209,7 @@ export const DIRECTION: Record<string, string[]> = {
     'stack the lines tight with almost no leading, as one solid block of type',
     'run the headline on a strong diagonal',
     'let the headline overlap the photograph and sit partly in front of it',
-    'mix scales hard inside the headline — one word far larger than the rest',
-    'open the tracking right up on the small lines so they read as a rule across the page',
-    'let the headline break out past the edge of the poster'
+    'open the tracking right up on the small lines so they read as a rule across the page'
   ],
   photo: [
     'cut the subject out and float it free on the colour',
@@ -181,8 +239,6 @@ export const DIRECTION: Record<string, string[]> = {
   accent: [
     'one unexpected colour, used once and deliberately',
     'a system of thin rules organising the page',
-    'an oversized piece of punctuation as a graphic element',
-    'a circular badge or seal, set at an angle',
     'a small motif repeated across the design',
     'nothing decorative at all — the space and the type do the work'
   ]
@@ -226,6 +282,7 @@ export function posterPrompt(a: PosterAsk): string {
     ...words,
     '  Spell every word as written. The hierarchy between them is yours: decide what dominates and what recedes, and set the type like a designer rather than filling in fields.',
     '',
+    ...(a.type ? ['THE TYPE', a.type, ''] : []),
     'THE PALETTE',
     `  ${[a.colors.primary, a.colors.secondary, a.colors.accent].join(', ')}, with ${a.colors.paper} and ${a.colors.ink} for light and dark.${a.mood ? ` The mood is ${a.mood}.` : ''}`,
     '  Use them as a designer uses a palette: one colour can carry the whole poster and another appear once. Do not spread them evenly, and do not wash a gradient of all of them over everything.',
@@ -324,6 +381,9 @@ interface Placed {
    * hold anyway, but the stack keeps the footprint the design gave it.
    */
   sizePx?: number;
+  /** The details, each as drawn: its own size in measured pixels and its own colour, in copy order. */
+  lineSizesPx?: number[];
+  lineColors?: (string | undefined)[];
 }
 
 const centreY = (m: MeasuredText, h: number) => (m.y + m.height / 2) / h;
@@ -516,7 +576,12 @@ export function assignRoles(
   if (want.details > 0) {
     // Each fact goes where its own fact was drawn: a date is the most telling line on a poster and
     // the least likely to be misread, so it matches its own block with some confidence.
-    const byText = (copy?.details || []).map((d) => matched(d.text)).filter((m): m is MeasuredText => !!m);
+    const pairs = (copy?.details || []).map((d) => ({ d, m: matched(d.text) }));
+    const byText = pairs.map((p) => p.m).filter((m): m is MeasuredText => !!m);
+    // Every fact found where it was drawn: each keeps its own size and colour, in the order the copy
+    // lists them, because that is the order they are set in. A design draws these as a hierarchy —
+    // the date large, the place small — and one size for all of them flattened it.
+    const each = pairs.length > 0 && pairs.every((p) => !!p.m);
     const facts = byText.length
       ? byText.slice().sort((a, b) => a.y - b.y)
       : left
@@ -533,7 +598,9 @@ export function assignRoles(
         box: mergeBox(facts.map((f) => toBox(f, imgW, imgH))),
         m: facts[0],
         lines: facts.length,
-        sizePx: Math.min(...facts.map((f) => f.fontSize))
+        sizePx: Math.min(...facts.map((f) => f.fontSize)),
+        lineSizesPx: each ? pairs.map((p) => p.m!.fontSize) : undefined,
+        lineColors: each ? pairs.map((p) => p.m!.color) : undefined
       });
     }
   }
@@ -806,6 +873,13 @@ export function measuredScene(a: MeasuredSceneAsk): Scene | null {
       // The size Seedream set it at, in hundredths of the poster's short side — the renderer takes
       // this as the ceiling and only comes down from it if the brand's own face needs the room.
       size: ((p.sizePx ?? p.m.fontSize) / short) * 100,
+      lineSizes: p.lineSizesPx?.map((v) => (v / short) * 100),
+      lineColors: p.lineColors?.map((c) => {
+        const v = snapColor(c, kit);
+        return v === 'auto' ? undefined : v;
+      }),
+      // A measured stack is set as it was drawn: no icons the design didn't have.
+      plain: role === 'details' ? true : undefined,
       lineHeight: p.m.lineHeight,
       tracking: p.m.tracking,
       opacity: p.m.opacity
