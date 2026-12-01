@@ -6,6 +6,7 @@ import { brandText, copyWithoutAI } from '../design/brief';
 import { cleanCopy, sceneDoc, sceneTemplate, separateText, keepGutters, brandColors, type SceneDoc } from '../design/scene';
 import { COPY_SYSTEM, COPY_TOOL, POSTER, composeDirection, copyPrompt, directionName, directionText, measuredScene, posterPrompt, brandFontShare } from '../design/poster';
 import { brandFamilyNames, brandFontFiles } from './designFonts';
+import { inkFromDesign } from './designInk';
 import { FAL_MODELS, FAL_PRICES, layerizeText, seedreamPoster, shapeOf, type BrandFontFile } from './falService';
 import type { BrandKit, DesignTemplate, DesignText, FormatId, PhotoSlot, SponsorSlot } from '../design/types';
 
@@ -190,6 +191,10 @@ async function onePoster(a: OneAsk): Promise<PosterOption | null> {
 
   // 3) The scene: our words, in the brand's type, at the measured places.
   const base = await sharp(measured.base).resize(drawn.width, drawn.height, { fit: 'fill' }).jpeg({ quality: 92 }).toBuffer();
+  // The colour of a word is the design's decision, so it is read off the design itself rather than
+  // taken on trust from the measurement, which can report a container's colour or none at all.
+  measured.texts = await inkFromDesign(drawn.image, measured.texts, drawn.width, drawn.height);
+
   const scene = measuredScene({
     texts: measured.texts,
     imageWidth: drawn.width,

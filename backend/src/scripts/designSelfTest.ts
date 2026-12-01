@@ -26,6 +26,7 @@ import { FONT_DIR, fontFormatOf, fontStack, customFontFaceCss } from '../design/
 import { buildPage } from '../design/page';
 import { COPY_TOOL, DIRECTION, RESERVED, composeDirection, copyPrompt, directionText, brandFontShare, lockBreaks, measuredScene, posterPrompt, readSlots, sameWords, shareWords, snapColor } from '../design/poster';
 import { replication, replicationNote } from '../design/replication';
+import { boxPixels, inkFromPixels } from '../design/inkColour';
 import { BROKEN, brokenIssues, isBroken } from '../design/checks';
 import { FAL_MODELS, FAL_PRICES, seedreamSize } from '../services/falService';
 import { htmlSkeleton, readMeasuredText, readOverlayHtml, shapeOf, type MeasuredText } from '../design/measuredText';
@@ -757,14 +758,6 @@ async function main() {
     } as unknown as Scene;
     (legacy.layers[0] as TextLayer).panel = 'none';
     const brought = oldScene(legacy);
-    // The two halves are undone independently. Once the shade has been dropped, the colour is the
-    // only trace left, and tying the one to the other left a poster with white words on a pale
-    // background — worse than the grey they came from.
-    const { scrim: _gone, ...noShade } = brought as Scene & { scrim?: unknown };
-    void _gone;
-    const second = oldScene({ ...(noShade as Scene), layers: [{ ...(legacy.layers[0] as TextLayer), color: 'paper', panel: 'none' }] });
-    // A flat dark poster keeps its paper words: nothing was ever washed there.
-    const dark = oldScene({ version: 2, aspect: A, backdrop: { kind: 'color', color: 'ink' }, layers: [{ ...(legacy.layers[0] as TextLayer), color: 'paper', panel: 'none' }], copy: { headline: 'x' } });
     const tpl = sceneTemplate(brought, 'legacy', 'portrait');
     const kept = sceneTemplate(legacy, 'legacy', 'portrait');
     check(
@@ -772,12 +765,43 @@ async function main() {
         // The old repair darkened the artwork and set the words on it to paper, together. Dropping
         // the shade and keeping the colour would leave white words on a pale background, which is
         // worse than what we started with, so those words choose light or dark for themselves again.
-        (brought.layers[0] as TextLayer).color === 'auto' &&
-        (second.layers[0] as TextLayer).color === 'auto' &&
-        (dark.layers[0] as TextLayer).color === 'paper' &&
         // And the old shape never throws on its way through, however it is reached.
         !!kept.html && typeof kept.css === 'string',
-      'a poster from an older engine still opens, loses the wash painted over its artwork, and keeps its words readable'
+      'a poster from an older engine still opens, and loses the wash painted over its artwork'
+    );
+  }
+
+  // The colour of a word is the design's decision, so it is read off the design rather than taken
+  // on trust from the measurement — which can report a container's colour, or none at all — and
+  // never chosen by this engine. Words are a minority of the pixels they sit among, so the ground
+  // is whatever is most common and the ink is what stands away from it; the soft edge of a drawn
+  // letter is left out so it cannot drag the answer towards the middle.
+  {
+    const region = (w: number, h: number, ground: number[], ink: number[], coverage: number): Buffer => {
+      const d = Buffer.alloc(w * h * 3);
+      for (let i = 0; i < w * h; i++) [d[i * 3], d[i * 3 + 1], d[i * 3 + 2]] = ground;
+      const rows = Math.round(h * coverage);
+      for (let y = 0; y < rows; y++) for (let x = 0; x < w; x++) { const i = (y * w + x) * 3; [d[i], d[i + 1], d[i + 2]] = ink; }
+      // A row of half-and-half edge pixels, which must not drag the answer to the middle.
+      for (let x = 0; x < w; x++) { const i = (rows * w + x) * 3; for (let c = 0; c < 3; c++) d[i + c] = (ground[c] + ink[c]) / 2; }
+      return d;
+    };
+    const cream = [250, 249, 245];
+    const slate = [61, 90, 115];
+    const clay = [217, 119, 87];
+    const read = (g: number[], k: number[], cov: number) => inkFromPixels(region(200, 140, g, k, cov), 200, 140);
+    const at = boxPixels({ x: 50, y: 25, w: 40, h: 10 }, 1024, 1280);
+    const offEdge = boxPixels({ x: 95, y: 95, w: 40, h: 40 }, 1024, 1280);
+    check(
+      read(cream, slate, 0.15)?.hex === '#3d5a73' &&
+        read(slate, cream, 0.15)?.hex === '#faf9f5' &&
+        read(cream, clay, 0.1)?.hex === '#d97757' &&
+        // No words in the region: no colour, rather than a guess at one.
+        read(cream, cream, 0.5) === null &&
+        inkFromPixels(Buffer.alloc(3), 50, 50) === null &&
+        at.left === 512 && at.top === 320 && at.width === 410 && at.height === 128 &&
+        offEdge.left + offEdge.width <= 1024 && offEdge.top + offEdge.height <= 1280 && offEdge.width > 0,
+      'the colour a design set its words in is read back off the design, and no colour is invented'
     );
   }
 

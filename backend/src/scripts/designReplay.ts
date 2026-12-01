@@ -27,6 +27,7 @@ import { renderDesign } from '../design/renderer';
 import { sceneTemplate, templateForDoc, type SceneDoc } from '../design/scene';
 import type { BrandKit } from '../design/types';
 import { loadPicture } from '../services/postPicture';
+import { restoreInk } from '../services/designInk';
 
 const loader = async (url: string) => (await loadPicture(url)).buffer;
 
@@ -61,12 +62,14 @@ async function main(): Promise<void> {
     rebuilt = true;
   }
 
-  const template = templateForDoc(doc) || sceneTemplate(doc.scene, doc.designId, doc.format);
-  const result = await renderDesign(template, doc, kit, loader, { type: 'jpeg', quality: 90 });
+  // Words whose colour an older engine overwrote get it back from the design they came from.
+  const ready = await restoreInk(doc, loader);
+  const template = templateForDoc(ready) || sceneTemplate(ready.scene, ready.designId, ready.format);
+  const result = await renderDesign(template, ready, kit, loader, { type: 'jpeg', quality: 90 });
   const file2 = resolve(out || file.replace(/\.json$/, '') + '-replay.jpg');
   writeFileSync(file2, result.file);
 
-  const fid = replication(doc.scene, result.report);
+  const fid = replication(ready.scene, result.report);
   const was = design.issues || [];
   const now = result.report.issues;
   const list = (xs: { level: string; code: string }[]) =>

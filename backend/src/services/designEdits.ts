@@ -12,6 +12,7 @@ import { applyEdits, applyTextEdits, editPrompt, EDIT_SYSTEM, EDIT_TOOL, type Ed
 import { callClaudeTool, DESIGN_MODELS } from '../design/claude';
 import { brokenIssues, editableAreas, hasErrors, isBroken } from '../design/checks';
 import { keepGutters, oldScene, repairScene, separateText, templateForDoc, type SceneDoc } from '../design/scene';
+import { restoreInk } from './designInk';
 import type { BrandKit } from '../design/types';
 
 /**
@@ -72,6 +73,9 @@ export async function editDesign(task: ITask, ref: string, edit: EditRequest, us
   const { design, draft: source } = findDesign(task, ref);
   let doc = sceneDocOf(design);
   const kit = engineKit(await loadBrandKit(task.ownerId));
+  // Words whose colour an older engine overwrote get it back from the design they came from, so a
+  // poster made before this one stopped repairing contrast is set in the colours it was drawn in.
+  doc = await restoreInk(doc, loader);
   let reply = 'Done.';
   let refused: string | undefined;
   const ops: EditOp[] = [];

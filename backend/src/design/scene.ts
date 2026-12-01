@@ -771,23 +771,14 @@ export function templateForDoc(doc: DesignDoc, format?: FormatId): DesignTemplat
  * keeping it would preserve damage we have since decided was ours and not the design's.
  */
 export function oldScene(scene: Scene): Scene {
-  // The old repair did two things together: it darkened the artwork, and it set the words on it to
-  // paper with no panel. Both are undone here, and independently of each other — once the shade has
-  // been dropped the colour is the only trace left, and tying the one to the other left a poster
-  // with white words on a pale background, which is worse than the grey they came from.
-  //
-  // Paper words with no panel over artwork is the repair's own signature and nothing else writes
-  // it: nothing in this engine sets a colour on a measured block any more, and the plain poster
-  // built in code pairs no-panel with auto. Their drawn colour cannot be recovered, because the
-  // repair overwrote it, and that it could is one of the reasons it is gone.
-  const washed = scene.backdrop.kind === 'art';
-  const layers = washed
-    ? scene.layers.map((l) => (l.type === 'text' && l.color === 'paper' && l.panel === 'none' ? { ...l, color: 'auto' as const } : l))
-    : scene.layers;
-  if (!scene.scrim && layers === scene.layers) return scene;
+  // The shade the old repair painted over the artwork. The colour it overwrote at the same time is
+  // the other half, and that is put right in services/designInk.ts › restoreInk, which can reach
+  // the design the poster came from and read the real colour back off it — this is pure, and a
+  // colour invented here would be the engine choosing one, which is the habit being removed.
+  if (!scene.scrim) return scene;
   const { scrim, ...rest } = scene as Scene & { scrim?: unknown };
   void scrim;
-  return { ...rest, layers } as Scene;
+  return rest as Scene;
 }
 
 // --------------------------------------------------------------------------------------- repairs
