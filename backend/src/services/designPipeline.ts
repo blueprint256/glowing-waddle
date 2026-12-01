@@ -162,7 +162,7 @@ async function shorten(failing: Rendered[], apiKey: string, userId: Id): Promise
   const prompt = failing
     .map((r, i) => {
       const fields = r.option.design.fields.map((f) => `${f.name}${f.max ? ` ≤${f.max}` : ''}`).join(', ');
-      const problems = r.result.report.issues.filter((x) => x.code === 'text-overflow' || x.code === 'text-small').map((x) => x.message);
+      const problems = r.result.report.issues.filter((x) => x.code === 'text-overflow').map((x) => x.message);
       return `Option ${i + 1} (${r.option.design.name}, fields: ${fields})\nWords now: ${JSON.stringify(r.option.doc.text)}\nProblems: ${problems.join(' ')}`;
     })
     .join('\n\n');
@@ -317,7 +317,7 @@ export async function runDesignJob(job: IDesignJob): Promise<void> {
     }
   }
   const failing = rendered.filter((r) => hasErrors(r.result.report.issues));
-  if (failing.length && apiKey && failing.some((r) => r.result.report.issues.some((i) => i.code === 'text-overflow' || i.code === 'text-small'))) {
+  if (failing.length && apiKey && failing.some((r) => r.result.report.issues.some((i) => i.code === 'text-overflow'))) {
     const changes = await shorten(failing, apiKey, userId);
     for (let i = 0; i < failing.length; i++) {
       const c = changes.get(i);
@@ -365,11 +365,13 @@ export async function runDesignJob(job: IDesignJob): Promise<void> {
   if (!good.length) {
     const errors = rendered.flatMap((r) => brokenIssues(r.result.report.issues));
     const has = (c: string) => errors.some((e) => e.code === c);
-    const hint = has('text-over-subject') || has('text-over-person')
-      ? 'The words would cover the people in the photo. Try a photo with more space beside the people, or fewer words.'
-      : has('text-overflow') || has('text-small')
-        ? 'The words don’t fit. Try saying less, or fewer partners.'
-        : `No poster passed its checks${errors[0] ? ` (${errors[0].message.replace(/\.$/, '')})` : ''}. Try fewer words, partners or another photo.`;
+    const hint = has('text-overflow')
+      ? 'the words didn\u2019t fit the space the design left for them'
+      : has('off-poster') || has('text-covered')
+        ? 'the words didn\u2019t land where the design put them'
+        : has('no-logo') || has('logo-cut') || has('sponsors-missing')
+          ? 'the logos didn\u2019t fit where the design marked them'
+          : 'the design couldn\u2019t be reproduced faithfully enough to use';
     throw new DesignError(422, hint);
   }
 

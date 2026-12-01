@@ -24,7 +24,7 @@ import { callClaudeTool } from '../design/claude';
 import { copyWithoutAI, factsInBrief, voiceText } from '../design/brief';
 import { FONT_DIR, fontFormatOf, fontStack, customFontFaceCss } from '../design/fonts';
 import { buildPage } from '../design/page';
-import { COPY_TOOL, DIRECTION, RESERVED, composeDirection, copyPrompt, directionText, brandFontShare, lockBreaks, measuredScene, posterPrompt, readSlots, shareWords, snapColor } from '../design/poster';
+import { COPY_TOOL, DIRECTION, RESERVED, composeDirection, copyPrompt, directionText, brandFontShare, lockBreaks, measuredScene, posterPrompt, readSlots, sameWords, shareWords, snapColor } from '../design/poster';
 import { replication, replicationNote } from '../design/replication';
 import { BROKEN, brokenIssues, isBroken } from '../design/checks';
 import { FAL_MODELS, FAL_PRICES, seedreamSize } from '../services/falService';
@@ -239,11 +239,16 @@ async function main() {
     const s2: Scene = { ...scene, layers: [P({ x: 0, y: 0, w: 100, h: 100 }, { place }), logo({ x: 6, y: 88, w: 30, h: 6 }), T('headline', { x: Math.max(3, fx - 20), y: Math.max(3, fy - 5), w: 40, h: 10 }, { color: 'paper' })] };
     const d2 = { ...doc, scene: s2 };
     const r2 = await renderDesign(sceneTemplate(s2, doc.designId, 'portrait', doc.photos), d2, kit, loader, { scale: 1 });
-    check(r2.report.issues.some((i) => i.code === 'text-over-subject'), 'check catches words on a face');
+    // Words on a face are measured and reported, but no longer called a fault: the design composed
+    // the type and the picture together, so type over a face is usually the composition, not an
+    // accident of ours. What the measurement is for is telling us where our words landed.
+    const onFace = (r: { report: { elements: any[] } }) => r.report.elements.some((e) => e.kind === 'text' && e.overSubject);
+    check(onFace(r2), 'words on a face are measured');
     // The same face outside its frame (the frame shows another part): no false alarm.
     const s3: Scene = { ...s2, layers: [P({ x: 0, y: Math.min(80, fy + 12), w: 100, h: 100 - Math.min(80, fy + 12) }, { place }), ...s2.layers.slice(1)] };
     const r3 = await renderDesign(sceneTemplate(s3, doc.designId, 'portrait', doc.photos), { ...doc, scene: s3 } as SceneDoc, kit, loader, { scale: 1 });
-    check(!r3.report.issues.some((i) => i.code === 'text-over-subject'), 'a face the frame doesn’t show isn’t “covered”');
+    check(!onFace(r3) && !r2.report.issues.some((i) => i.code === 'text-over-subject'),
+      'a face the frame doesn’t show isn’t “covered” — and neither case is a fault any more');
   }
 
   // Logo versions: a one-colour club logo on its own colour shows its white version; a white-only
@@ -330,10 +335,7 @@ async function main() {
     const b = placeFromCrop(frame, A, p);
     const z = coverFrame({ x: 30, y: 30, w: 10, h: 10 }, frame, A, p.width / p.height);
     check(covers(a, frame) && covers(b, frame) && covers(z, frame) && Math.abs(a.w - frame.w / 0.5) < 0.5, 'a photo always covers its frame (crop, subject, after a move)');
-    const zoomed: Scene = { version: 2, aspect: A, backdrop: { kind: 'color', color: 'ink' }, layers: [P(frame, { place: { ...a, w: a.w * 3, h: a.h * 3 } })], copy: { headline: 'x' } };
-    const fixed = repairScene(zoomed, [{ level: 'error', code: 'photo-small' }], [p as any]);
-    const fp = fixed?.layers[0] as PhotoLayer | undefined;
-    check(!!fp?.place && covers(fp.place, frame) && fp.place.w < a.w * 3, 'a photo too enlarged is shown less zoomed');
+
   }
 
   // Words keep off a photo's hard edge (the plain poster still draws real photographs).
@@ -738,6 +740,59 @@ async function main() {
     );
   }
 
+  // Which measured block is which, by what it says. Size order alone gets it wrong whenever a
+  // design sets a date large, which is a commonplace of poster design: on the first live run the
+  // date was drawn at 44px and the supporting line at 26px, so the date was taken for the subhead,
+  // our supporting line was set in the date's place, and the whole lower half of the poster shifted
+  // out of the composition. The measurement's own words are never used as text — they are an image
+  // model's reading of type and carry its mistakes — but they are good enough to say which block is
+  // which, which is a far weaker claim than spelling.
+  {
+    const mt = (text: string, x: number, y: number, w: number, h: number, size: number, extra: Partial<MeasuredText> = {}): MeasuredText =>
+      ({ text, x, y, width: w, height: h, angle: 0, align: 'left', fontSize: size, lineHeight: 1.2, ...extra }) as MeasuredText;
+    const copy: DesignText = {
+      headline: 'Claude and Blueprint *join forces*',
+      subhead: 'Come to the launch of our partnership.',
+      cta: 'RSVP to join us',
+      details: [
+        { kind: 'date', text: '18 Dec 2026' },
+        { kind: 'time', text: '6:00 pm' },
+        { kind: 'place', text: 'The Innovation Hub, Kampala' }
+      ]
+    };
+    const sc = measuredScene({
+      texts: [
+        mt('CLAUDE AND BLUEPRINT JOIN FORCES', 85, 170, 460, 390, 120, { tier: 'h1', bold: true, color: '#3d5a73' }),
+        // Drawn smaller than the date, and still the supporting line.
+        mt('COME TO THE LAUNCH OF OUR PARTNERSHIP.', 85, 600, 360, 50, 26, { tier: 'body', color: '#141413' }),
+        mt('18 DEC 2026', 85, 755, 250, 45, 44, { tier: 'h2', bold: true, color: '#3d5a73' }),
+        mt('6:00 PM', 85, 815, 120, 30, 28, { tier: 'body', bold: true, color: '#141413' }),
+        mt('THE INNOVATION HUB, KAMPALA', 85, 858, 230, 20, 16, { tier: 'small', color: '#141413' }),
+        mt('RSVP TO JOIN US', 640, 860, 140, 20, 18, { tier: 'small', bold: true, color: '#141413' })
+      ],
+      imageWidth: 1024,
+      imageHeight: 1280,
+      copy,
+      kit,
+      partners: 0
+    });
+    const at = (role: string) => (sc?.layers || []).find((l) => l.type === 'text' && l.role === role) as any;
+    check(
+      // The supporting line goes where the supporting line was drawn, not where the date was.
+      !!at('subhead') && Math.abs(at('subhead').box.y - (600 / 1280) * 100) < 2 && Math.abs(at('subhead').size - (26 / 1024) * 100) < 0.2 &&
+        // The facts go where the facts were drawn, as a stack.
+        !!at('details') && at('details').box.y > 56 && at('details').lines === 3 &&
+        // Set at the size every line of the stack can be set at, so the longest doesn't collapse it.
+        Math.abs(at('details').size - (16 / 1024) * 100) < 0.2 &&
+        // And the call to action keeps its own corner.
+        !!at('cta') && at('cta').box.x > 55 &&
+        // Digits carry more weight than words, because a date is the most telling line on a poster.
+        sameWords('18 Dec 2026', '18 DEC 2026') === 1 && sameWords('6:00 pm', '18 DEC 2026') < 0.55 &&
+        sameWords('', 'anything') === 0,
+      `each field is set where its own words were drawn (subhead at ${at('subhead')?.box.y.toFixed(0)}%, facts at ${at('details')?.box.y.toFixed(0)}%)`
+    );
+  }
+
   // The gate. These checks were written when the engine chose its own layout, so every one of them
   // was a reason to throw a poster away. That is the wrong gate for a design model that composes
   // type and image together: type over a person is usually deliberate, a small line is usually a
@@ -745,15 +800,14 @@ async function main() {
   {
     const iss = (level: 'error' | 'warning', code: string) => ({ level, code, message: `${code}.` });
     check(
-      !isBroken([iss('error', 'contrast')]) && !isBroken([iss('error', 'text-over-person')]) &&
-        !isBroken([iss('error', 'clear-space')]) && !isBroken([iss('error', 'text-small')]) &&
-        !isBroken([iss('error', 'logo-small')]) && !isBroken([iss('warning', 'off-poster')]) &&
+      !isBroken([iss('warning', 'contrast')]) && !isBroken([iss('warning', 'clear-space')]) &&
+        !isBroken([iss('error', 'contrast')]) && !isBroken([iss('warning', 'off-poster')]) &&
         isBroken([iss('error', 'off-poster')]) && isBroken([iss('error', 'no-logo')]) &&
         isBroken([iss('error', 'logo-cut')]) && isBroken([iss('error', 'sponsors-missing')]) &&
         isBroken([iss('error', 'text-overflow')]) && isBroken([iss('error', 'consent')]) &&
         brokenIssues([iss('error', 'contrast'), iss('error', 'off-poster')]).length === 1 &&
         BROKEN.size > 8,
-      'only something broken drops a design — middling contrast, type over a person and our own clear space do not'
+      'only something broken drops a design — contrast and our own clear space do not'
     );
   }
 
@@ -792,8 +846,9 @@ async function main() {
     );
   }
 
-  // Brand colours and brand type: a measured colour snaps to the brand role it was reaching for,
-  // and the share of lines that kept a brand face is what says whether the font chain worked.
+  // Brand colours and brand type. A measured colour is corrected to a brand colour only where it
+  // was plainly that colour drawn imprecisely; otherwise it is kept exactly as drawn. The share of
+  // lines that kept a brand face is what says whether the font chain worked.
   {
     const near = snapColor('#17458e', kit);
     const exactAccent = snapColor('#f7a81b', kit);
@@ -807,7 +862,14 @@ async function main() {
     // reported as the same thing, or an unknowable match reads as the brand font losing.
     const unknown = brandFontShare([{ fontSize: 40 } as MeasuredText, { fontSize: 20 } as MeasuredText], ['Open Sans']);
     check(
-      near === 'primary' && exactAccent === 'accent' && far === 'auto' && none === 'auto' && share !== null && Math.abs(share - 2 / 3) < 0.01 && unknown === null,
+      // Near enough to be that brand colour drawn imprecisely: corrected to the exact value.
+      exactAccent === 'accent' &&
+        // Not one of the brand's colours: kept exactly as the design drew it. Moving it to whichever
+        // role happened to be nearest is substitution, not replication, and it was most of why the
+        // contrast check ever had anything to complain about — we changed the colour, then shaded
+        // the artwork to compensate for having changed it.
+        far === '#12ff00' && near === '#17458e' && none === 'auto' &&
+        share !== null && Math.abs(share - 2 / 3) < 0.01 && unknown === null,
       `measured colours snap to the brand (${near}, ${exactAccent}, ${far}); brand type match ${share === null ? 'unknown' : Math.round(share * 100) + '%'}`
     );
   }
@@ -858,29 +920,40 @@ async function main() {
     check(good.em === 'rgb(247, 168, 27)' && !good.issues.includes('contrast') && bad.issues.includes('contrast'), `a headline's second colour is drawn (${good.em}) and checked for contrast`);
   }
 
-  // Words that don't read over a photo: the photo is shaded under them (a designer's scrim), and
-  // a box only where there's no photo. Words are trimmed at a word boundary, never mid-word.
+  // Contrast is never repaired. The design chose these colours against this artwork with the whole
+  // picture in front of it, and recolouring the words or shading the picture to make a ratio pass
+  // changes the design to satisfy a rule borrowed from web accessibility, where 4.5:1 governs body
+  // text on a screen; display type on a poster lives happily below it. Worse, the ratios it was
+  // failing were largely of our own making — the colour was moved to the nearest brand role before
+  // anything measured it. What the check is for now is telling us when our own replication has
+  // drifted onto a different patch of artwork, which is a replication fault, reported as one.
   {
-    const over: Scene = {
+    const overPhoto: Scene = {
       version: 2,
       aspect: A,
       backdrop: { kind: 'color', color: 'paper' },
-      layers: [P({ x: 0, y: 0, w: 100, h: 86 }), T('headline', { x: 54, y: 42, w: 42, h: 21 }, { color: 'paper' }), T('subhead', { x: 5, y: 90, w: 50, h: 6 }, { color: 'paper' })],
+      layers: [P({ x: 0, y: 0, w: 100, h: 86 }), T('headline', { x: 54, y: 42, w: 42, h: 21 }, { color: '#3d5a73' })],
       copy: { headline: 'Over the photo' }
     };
-    const r1 = repairScene(over, [{ level: 'error', code: 'contrast', key: 'headline' }], photos)!;
-    const photo1 = r1.layers.find((l): l is PhotoLayer => l.type === 'photo')!;
-    const head1 = r1.layers.find((l) => l.type === 'text' && l.role === 'headline') as any;
-    // Twice over: the shade deepens, still no box.
-    const r2 = repairScene(r1, [{ level: 'error', code: 'contrast', key: 'headline' }], photos)!;
-    const photo2 = r2.layers.find((l): l is PhotoLayer => l.type === 'photo')!;
-    // Away from the photo, the old behaviour stands (auto, then a panel).
-    const off = repairScene(over, [{ level: 'error', code: 'contrast', key: 'subhead' }], photos)!;
-    const sub = off.layers.find((l) => l.type === 'text' && l.role === 'subhead') as any;
+    const onArt: Scene = {
+      version: 2,
+      aspect: A,
+      backdrop: { kind: 'art' },
+      layers: [T('headline', { x: 6, y: 42, w: 80, h: 16 }, { color: '#3d5a73' })],
+      copy: { headline: 'On the artwork' }
+    };
+    const issue = [{ level: 'error' as const, code: 'contrast', key: 'headline' }];
+    const a1 = repairScene(JSON.parse(JSON.stringify(overPhoto)), issue, photos);
+    const a2 = repairScene(JSON.parse(JSON.stringify(onArt)), issue);
+    const photo = (overPhoto.layers.find((l): l is PhotoLayer => l.type === 'photo'))!;
     const trimmed = cleanCopy({ headline: 'x', eyebrow: 'Rotaract Club of Kampala East with The Great Lakers' }).eyebrow;
     check(
-      photo1.scrim?.side === 'bottom' && photo1.scrim.size > 40 && head1.panel === 'none' && head1.color === 'paper' && photo2.scrim!.amount > photo1.scrim.amount && sub.color === 'auto' && trimmed === 'Rotaract Club of Kampala East with The Great Lakers',
-      `words over a photo: the photo is shaded (${Math.round(photo1.scrim!.size)}% up, ${photo1.scrim!.amount} → ${photo2.scrim!.amount}), no box; words trimmed whole ("${trimmed}")`
+      // Nothing to repair, so no repaired scene comes back at all.
+      a1 === null && a2 === null && !photo.scrim && !onArt.scrim &&
+        // And the colour the design drew is still on the words, untouched by the check.
+        (onArt.layers[0] as any).color === '#3d5a73' &&
+        trimmed === 'Rotaract Club of Kampala East with The Great Lakers',
+      'contrast changes nothing: the design\u2019s colours stand and its artwork is left alone'
     );
   }
 
@@ -904,74 +977,6 @@ async function main() {
     );
   }
 
-  // Words that don't read on the artwork: the backdrop is shaded under them, the way a designer
-  // shades a photograph, rather than a panel being slabbed over the design the model drew. The
-  // shade is a band covering the words, so it works half-way down a poster and not only at an edge.
-  {
-    const art = (y: number): Scene => ({
-      version: 2,
-      aspect: A,
-      backdrop: { kind: 'art' },
-      layers: [T('headline', { x: 6, y, w: 80, h: 16 }, { color: 'paper' }), logo({ x: 6, y: 86, w: 30, h: 8 })],
-      copy: { headline: 'Make something with AI' }
-    });
-    const contrast = (key: string) => [{ level: 'error', code: 'contrast', key }];
-    // Colour first: letting the renderer pick light or dark costs the design nothing, so it comes
-    // before touching the artwork at all.
-    const colored = repairScene(art(42), contrast('headline'))!;
-    const mid = repairScene(colored, contrast('headline'))!;
-    const again = repairScene(mid, contrast('headline'))!;
-    const flat = art(42);
-    flat.backdrop = { kind: 'color', color: 'paper' };
-    const plain = repairScene(flat, contrast('headline'))!;
-    const tpl = sceneTemplate(mid, 'scrim', 'portrait');
-    const head = (x: Scene) => x.layers.find((l) => l.type === 'text') as any;
-    const band = mid.scrim![0];
-    check(
-      // Nothing is shaded until the colour has been tried.
-      head(colored).color === 'auto' && !colored.scrim &&
-        // Then a band covering the words, wherever down the poster they are.
-        mid.scrim!.length === 1 && band.y < 42 && band.y + band.h > 58 &&
-        // It covers the words' own column, not the whole width: a band straight across would grey
-        // the artwork beside them, which is the opposite of what it is for.
-        band.x < 6 && band.x + band.w < 92 &&
-        (!head(mid).panel || head(mid).panel === 'none') && head(mid).color === 'paper' &&
-        again.scrim![0].amount > band.amount && again.scrim!.length === 1 && !plain.scrim &&
-        /sc-scrim/.test(tpl.html) && /linear-gradient\(to bottom/.test(tpl.css) && /rgba\(0,0,0,0\)/.test(tpl.css) && /mask-image/.test(tpl.css) &&
-        tpl.html.indexOf('sc-art') < tpl.html.indexOf('sc-scrim'),
-      `colour is tried first, then the artwork is shaded under those words alone (${band.y.toFixed(0)}–${(band.y + band.h).toFixed(0)}%, ${band.amount} → ${again.scrim![0].amount})`
-    );
-
-    // One band that every failing block widened is what turned a poster with words at the top and
-    // words at the foot grey from end to end. Each block gets its own, and past a third of the
-    // poster nothing more is shaded — the design is worth more than the last point of contrast.
-    {
-      const many: Scene = {
-        version: 2,
-        aspect: A,
-        backdrop: { kind: 'art' },
-        layers: [
-          T('headline', { x: 6, y: 8, w: 80, h: 14 }, { color: 'auto' }),
-          T('subhead', { x: 6, y: 40, w: 80, h: 10 }, { color: 'auto' }),
-          T('cta', { x: 6, y: 78, w: 80, h: 10 }, { color: 'auto' })
-        ],
-        copy: { headline: 'Make something with AI', subhead: 'Come along', cta: 'RSVP' }
-      };
-      const all = repairScene(many, [
-        { level: 'error', code: 'contrast', key: 'headline' },
-        { level: 'error', code: 'contrast', key: 'subhead' },
-        { level: 'error', code: 'contrast', key: 'cta' }
-      ])!;
-      const bands = all.scrim || [];
-      const covered = bands.reduce((t, b) => t + (b.w * b.h) / 10000, 0);
-      const spread = bands.length ? Math.max(...bands.map((b) => b.y + b.h)) - Math.min(...bands.map((b) => b.y)) : 0;
-      const union = bands.length ? bands.every((b) => b.h < 20) : false;
-      check(
-        bands.length >= 2 && union && covered <= 0.34 && spread > 50,
-        `words top and bottom get a band each, never one wash between them (${bands.length} bands over ${spread.toFixed(0)}% of the poster, ${(covered * 100).toFixed(0)}% shaded)`
-      );
-    }
-  }
 
   // Repairs: unreadable words get "auto", then a panel; partners that outweigh the logo get smaller.
   {

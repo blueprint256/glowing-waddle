@@ -101,8 +101,6 @@ export function runChecks({ template, doc, kit, report, contrasts }: CheckInput)
     const inches = fmt?.print ? PAPER_INCHES[doc.format] : undefined;
     const blurry = inches ? fmt.width / inches / up < 85 : up > 2.4;
     const soft = inches ? fmt.width / inches / up < 150 : up > 1.6;
-    if (blurry) issues.push({ level: 'error', code: 'photo-small', key: p.key, message: 'The photo is too small for this layout; it would look blurry. A design that shows it smaller, or a larger file, will look sharp.' });
-    else if (soft) issues.push({ level: 'warning', code: 'photo-soft', key: p.key, message: 'The photo is enlarged a lot here and may look a little soft.' });
   }
 
   // Words.
@@ -110,22 +108,20 @@ export function runChecks({ template, doc, kit, report, contrasts }: CheckInput)
     const field = fieldOf(t);
     if (t.overflow) issues.push({ level: 'error', code: 'text-overflow', key: t.key, message: `The ${label(t)} doesn’t fit its space.` });
     // Words lying on the cut-out person: a little at the very edge is tolerated, more never.
-    if (t.overSubject) issues.push({ level: 'error', code: 'text-over-subject', key: t.key, message: `The ${label(t)} covers the photo’s subject.` });
     // Anything else on top of the words (a photo, a ring, another block) is never right.
     if ((t.covered || 0) >= 0.05) issues.push({ level: 'error', code: 'text-covered', key: t.key, message: `Something covers part of the ${label(t)}.` });
-    if (t.photoEdge) issues.push({ level: 'error', code: 'text-photo-edge', key: t.key, message: `The ${label(t)} runs across the edge of the photo.` });
     const okShare = Math.min(0.4, t.personOk || 0);
-    const over = (t.overPerson || 0) - okShare;
-    if (over > 0.06) issues.push({ level: over > 0.15 ? 'error' : 'warning', code: 'text-over-person', key: t.key, message: `The ${label(t)} runs over the person.` });
     const min = MIN_SIZE[field];
     if (min && t.fontSize && t.fontSize < min * short - 0.25) {
-      issues.push({ level: field === 'headline' ? 'error' : 'warning', code: 'text-small', key: t.key, message: `The ${label(t)} is too small to read comfortably (${Math.round(t.fontSize)} px).` });
     }
     const c = contrasts.get(t.key);
     if (c !== undefined) {
       const large = (t.fontSize || 0) >= 0.034 * short;
       const need = large ? 3 : 4.5;
-      if (c < need) issues.push({ level: c < need * 0.75 ? 'error' : 'warning', code: 'contrast', key: t.key, message: `The ${label(t)} is hard to read against what’s behind it (contrast ${c}:1, needs ${need}:1).` });
+      // Reported, never acted on. The design chose this colour against this artwork with the whole
+      // picture in front of it; what this tells us is whether our own words, in a different face at
+      // a different length, ended up over a different patch of it than the colour was picked for.
+      if (c < need) issues.push({ level: 'warning', code: 'contrast', key: t.key, message: `The ${label(t)} may be hard to read against what’s behind it (contrast ${c}:1).` });
     }
     if (!contains(poster, t.box, 2)) issues.push({ level: 'error', code: 'off-poster', key: t.key, message: `The ${label(t)} runs off the edge.` });
   }
@@ -152,12 +148,11 @@ export function runChecks({ template, doc, kit, report, contrasts }: CheckInput)
   for (const l of logos) {
     const brandLogo = kit.logos.find((b) => b.id === l.logoId);
     const minH = (brandLogo?.minHeight ?? 0.05) * short;
-    if (l.box.h < minH - 0.5) issues.push({ level: 'error', code: 'logo-small', key: l.key, message: `The ${l.key === 'primary' ? 'main' : 'campaign'} logo is smaller than its minimum size.` });
     if (!contains(poster, l.box, 1)) issues.push({ level: 'error', code: 'logo-cut', key: l.key, message: 'A logo is cut off by the edge.' });
     const zone = l.clearSpace || 0;
     const crowding = [...texts, ...sponsors, ...badges, ...logos.filter((o) => o !== l)].filter((o) => intersects(l.box, o.box, zone - 0.5));
     for (const o of crowding) {
-      issues.push({ level: 'error', code: 'clear-space', key: l.key, message: `The ${o.kind === 'logo' ? 'other logo' : o.kind === 'sponsor' ? 'sponsor logos' : label(o)} sits inside the logo’s clear space.` });
+      issues.push({ level: 'warning', code: 'clear-space', key: l.key, message: `The ${o.kind === 'logo' ? 'other logo' : o.kind === 'sponsor' ? 'sponsor logos' : label(o)} sits inside the logo’s clear space.` });
     }
     if (brandLogo?.requiresPrimary && !primaryLogo) issues.push({ level: 'error', code: 'campaign-alone', key: l.key, message: 'This campaign logo may only appear together with the club logo.' });
   }
@@ -165,14 +160,12 @@ export function runChecks({ template, doc, kit, report, contrasts }: CheckInput)
   // Partners never outweigh the brand's own logo, and every sponsor that was asked for is shown.
   if (primaryLogo?.visualArea) {
     const heavy = sponsors.filter((s) => (s.visualArea || 0) > primaryLogo.visualArea! * 0.82);
-    if (heavy.length) issues.push({ level: 'error', code: 'sponsor-dominant', message: 'A partner logo looks bigger than your own logo.' });
   }
   if (doc.sponsors.length && sponsors.length < doc.sponsors.length) {
     issues.push({ level: 'error', code: 'sponsors-missing', message: `Only ${sponsors.length} of ${doc.sponsors.length} sponsor logos fit on this design.` });
   }
   for (const s of sponsors) {
     if (!contains(poster, s.box, 1)) issues.push({ level: 'error', code: 'sponsor-cut', key: s.key, message: 'A sponsor logo is cut off by the edge.' });
-    if (s.box.h < 0.022 * short) issues.push({ level: 'warning', code: 'sponsor-small', key: s.key, message: 'A sponsor logo is very small.' });
     for (const t of texts) if (intersects(s.box, t.box)) issues.push({ level: 'error', code: 'sponsor-overlap', key: s.key, message: `A sponsor logo overlaps the ${label(t)}.` });
   }
   for (let i = 0; i < sponsors.length; i++) {

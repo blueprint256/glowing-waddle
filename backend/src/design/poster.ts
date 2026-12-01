@@ -272,16 +272,36 @@ function colorDistance(a: string, b: string): number {
  * given, so snapping each line to its nearest brand role turns an approximate colour into the
  * brand's exact one. Falls back to automatic light-or-dark when nothing is close.
  */
-export function snapColor(hex: string | undefined, kit: BrandKit): ColorRole | 'auto' {
-  if (!hex || !/^#?[0-9a-f]{3,8}$/i.test(hex.trim())) return 'auto';
+/**
+ * How close a drawn colour must be to a brand colour before it is treated as that colour.
+ *
+ * Tight, deliberately. The brief carries the palette and the design works in it, so a colour that
+ * is nearly Slate is Slate rendered imprecisely by an image model, and snapping it to the exact
+ * value is a correction worth making. A colour that is merely closer to Slate than to anything else
+ * is a colour the design chose, and moving it is substitution, not replication — it was most of why
+ * the contrast check had anything to complain about, since we changed the colour and then shaded the
+ * artwork to compensate for having changed it.
+ */
+const SNAP_NEAR = 42;
+
+/**
+ * The colour these words should be set in: the exact brand value where the design was plainly
+ * reaching for it, and otherwise the colour it actually drew.
+ */
+export function snapColor(hex: string | undefined, kit: BrandKit): ColorRole | 'auto' | string {
+  const raw = (hex || '').trim();
+  if (!raw || !/^#?[0-9a-f]{3,8}$/i.test(raw)) return 'auto';
   const palette = brandColors(kit);
   let best: { role: ColorRole; d: number } | null = null;
   for (const role of ['primary', 'secondary', 'accent', 'ink', 'paper'] as ColorRole[]) {
-    const d = colorDistance(hex, palette[role]);
+    const d = colorDistance(raw, palette[role]);
     if (!best || d < best.d) best = { role, d };
   }
-  // Beyond this the match is a guess, and automatic contrast is the safer answer.
-  return best && best.d < 170 ? best.role : 'auto';
+  if (best && best.d < SNAP_NEAR) return best.role;
+  // Not one of the brand's colours: keep it exactly as drawn, in full six-digit form.
+  const body = raw.replace(/^#/, '');
+  const full = body.length === 3 ? body.split('').map((c) => c + c).join('') : body.slice(0, 6);
+  return `#${full.toLowerCase()}`;
 }
 
 // ------------------------------------------------------------------------ the measured type → scene
@@ -294,6 +314,16 @@ interface Placed {
   m: MeasuredText;
   /** Detail lines are one layer, so several measurements can stand behind it. */
   lines?: number;
+  /**
+   * The size to set this block at, in measured pixels, where it is not simply the block's own.
+   *
+   * The details are one layer set at one size, but a design draws them as a hierarchy — on the
+   * first live run the date at 44px, the time at 28 and the place at 16. Taking the first (largest)
+   * meant the place line could not fit the width and the whole stack collapsed to make it. The size
+   * every line can be set at is the smallest of them: the hierarchy is lost, which this layer cannot
+   * hold anyway, but the stack keeps the footprint the design gave it.
+   */
+  sizePx?: number;
 }
 
 const centreY = (m: MeasuredText, h: number) => (m.y + m.height / 2) / h;
@@ -326,6 +356,66 @@ const DETAIL_RE = /\d|\b(mon|tue|wed|thu|fri|sat|sun|jan|feb|mar|apr|may|jun|jul
  * are the details, and a short line near the foot is the button. Nothing here invents a position —
  * it only decides which measurement each piece of our copy belongs in.
  */
+// ------------------------------------------------------------- matching our words to their places
+
+/**
+ * Which measured block is which, by what it says.
+ *
+ * The blocks come back as geometry, and which of them is the subhead and which the date has to be
+ * worked out. Size order alone gets it wrong whenever a design sets a date large, which is a
+ * commonplace of poster design: on the first live run "18 DEC 2026" was drawn at 44px and the
+ * supporting line at 26px, so the date was taken for the subhead, our supporting line was set in
+ * the date's place and the whole lower half of the poster shifted out of the composition.
+ *
+ * The measurement also carries the words it read off the design, and those words are ours — the
+ * design was drawn around the very copy we are about to set. They are never used as text, because
+ * they are an image model's reading of type and will contain its mistakes; but they are reliable
+ * enough to say *which* block is which, which is a far weaker claim than spelling. So each field of
+ * our copy is matched to the block that was drawn for it, and only what cannot be matched falls
+ * back to position and size.
+ */
+const words1 = (t: string): string[] =>
+  (t || '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim().split(' ').filter(Boolean);
+
+/** 0..1: how much of the shorter of two phrases the longer one contains. Digits count double. */
+export function sameWords(a: string, b: string): number {
+  const A = words1(a);
+  const B = words1(b);
+  if (!A.length || !B.length) return 0;
+  const inB = new Map<string, number>();
+  for (const w of B) inB.set(w, (inB.get(w) || 0) + 1);
+  let hit = 0;
+  let total = 0;
+  for (const w of A) {
+    // A date or a time is the most telling thing a line can hold, and the least likely to be
+    // misread, so a matching number is worth more than a matching word.
+    const weight = /\d/.test(w) ? 2 : 1;
+    total += weight;
+    const n = inB.get(w) || 0;
+    if (n > 0) {
+      hit += weight;
+      inB.set(w, n - 1);
+    }
+  }
+  const forward = hit / total;
+  const back = hit / B.reduce((t, w) => t + (/\d/.test(w) ? 2 : 1), 0);
+  return Math.max(forward, back);
+}
+
+/** Enough of a match to be sure this block was drawn for these words. */
+const MATCHED = 0.55;
+
+/** The block that was drawn for this piece of copy, if one clearly was. */
+function blockFor(text: string | undefined, pool: MeasuredText[]): MeasuredText | undefined {
+  if (!text || !text.trim()) return undefined;
+  let best: { m: MeasuredText; score: number } | null = null;
+  for (const m of pool) {
+    const score = sameWords(text, m.text);
+    if (!best || score > best.score) best = { m, score };
+  }
+  return best && best.score >= MATCHED ? best.m : undefined;
+}
+
 /**
  * Several measured blocks folded into the one thing they are, in the order they were drawn.
  *
@@ -350,14 +440,26 @@ function foldBlocks(blocks: MeasuredText[]): MeasuredText {
   };
 }
 
-export function assignRoles(texts: MeasuredText[], want: Want, imgW: number, imgH: number, reserve: Box | null = RESERVED.band): Placed[] {
+export function assignRoles(
+  texts: MeasuredText[],
+  want: Want,
+  imgW: number,
+  imgH: number,
+  reserve: Box | null = RESERVED.band,
+  copy?: DesignText
+): Placed[] {
   const pool = texts
     // Words inside a reserved strip are dropped: that area belongs to the real logo files. There is
     // only a reserved strip when the design didn't mark its own logo slots — where it did, the
     // logos sit where it put them and a line of type low on the poster is simply type.
     .filter((m) => !reserve || centreY(m, imgH) * 100 < reserve.y - 1)
     .sort((a, b) => b.fontSize - a.fontSize);
-  const head = pool.shift();
+  // The headline is normally the largest type on a poster, but what it says is better evidence than
+  // how big it is, and a design that sets a date large would otherwise hand the headline's place to
+  // the date.
+  const named = blockFor(copy?.headline, pool);
+  if (named) pool.splice(pool.indexOf(named), 1);
+  const head = named || pool.shift();
   if (!head) return [];
   // A block nearly the size of the headline, set in the same face, is the headline carrying on —
   // never a supporting line. Where the reader hasn't already joined them (an unusual gap, a line
@@ -387,29 +489,52 @@ export function assignRoles(texts: MeasuredText[], want: Want, imgW: number, img
 
   if (want.eyebrow) {
     // The nearest small line above the headline.
-    const above = left.filter((m) => centreY(m, imgH) < headTop).sort((a, b) => b.y - a.y)[0];
+    const said = blockFor(copy?.eyebrow, left);
+    const above = said || left.filter((m) => centreY(m, imgH) < headTop).sort((a, b) => b.y - a.y)[0];
     if (above) {
       left.splice(left.indexOf(above), 1);
       out.push({ role: 'eyebrow', box: toBox(above, imgW, imgH), m: above });
     }
   }
+  /** The block drawn for this copy, taken out of the pool; otherwise nothing. */
+  const matched = (text: string | undefined): MeasuredText | undefined => {
+    const m = blockFor(text, left);
+    if (m) left.splice(left.indexOf(m), 1);
+    return m;
+  };
+
   if (want.subhead) {
-    const below = take((m) => centreY(m, imgH) > headBottom);
+    // What it says first; where it sits only if nothing says it.
+    const below = matched(copy?.subhead) || take((m) => centreY(m, imgH) > headBottom);
     if (below) out.push({ role: 'subhead', box: toBox(below, imgW, imgH), m: below });
   }
   if (want.cta) {
     // A short line low down, set apart: the button.
-    const cta = take((m) => centreY(m, imgH) > 0.6 && m.text.trim().split(/\s+/).length <= 5);
+    const cta = matched(copy?.cta) || take((m) => centreY(m, imgH) > 0.6 && m.text.trim().split(/\s+/).length <= 5);
     if (cta) out.push({ role: 'cta', box: toBox(cta, imgW, imgH), m: cta });
   }
   if (want.details > 0) {
-    const facts = left
-      .filter((m) => DETAIL_RE.test(m.text) || m.text.trim().split(/\s+/).length <= 6)
-      .sort((a, b) => a.y - b.y)
-      .slice(0, Math.max(want.details, 1));
+    // Each fact goes where its own fact was drawn: a date is the most telling line on a poster and
+    // the least likely to be misread, so it matches its own block with some confidence.
+    const byText = (copy?.details || []).map((d) => matched(d.text)).filter((m): m is MeasuredText => !!m);
+    const facts = byText.length
+      ? byText.slice().sort((a, b) => a.y - b.y)
+      : left
+          .filter((m) => DETAIL_RE.test(m.text) || m.text.trim().split(/\s+/).length <= 6)
+          .sort((a, b) => a.y - b.y)
+          .slice(0, Math.max(want.details, 1));
     if (facts.length) {
-      for (const f of facts) left.splice(left.indexOf(f), 1);
-      out.push({ role: 'details', box: mergeBox(facts.map((f) => toBox(f, imgW, imgH))), m: facts[0], lines: facts.length });
+      for (const f of facts) {
+        const at = left.indexOf(f);
+        if (at >= 0) left.splice(at, 1);
+      }
+      out.push({
+        role: 'details',
+        box: mergeBox(facts.map((f) => toBox(f, imgW, imgH))),
+        m: facts[0],
+        lines: facts.length,
+        sizePx: Math.min(...facts.map((f) => f.fontSize))
+      });
     }
   }
   if (want.contact) {
@@ -469,15 +594,18 @@ function slotBox(m: MeasuredText, imgW: number, imgH: number): Box {
   // The raw measurement, not the padded one a line of words gets: that padding exists because the
   // brand's own typeface has its own widths, and a logo file has no typeface to go wrong.
   const b = { x: (m.x / imgW) * 100, y: (m.y / imgH) * 100, w: (m.width / imgW) * 100, h: (m.height / imgH) * 100 };
-  // Grown about the marker's own centre, so the slot stays where the design put it.
+  // Grown about the marker's own centre, on both axes.
+  //
+  // The marker is one short word and the design sets it in the middle of the space it means for the
+  // logo, so opening the box out from the word's left edge walks the slot off that space: on the
+  // first live run it left the logo half on the container the design had drawn and half on the bare
+  // background, nothing read against both, and the engine put the logo on a white plate of its own.
+  // Growing from the centre keeps the slot on the ground the design prepared for it.
   const h = Math.min(30, Math.max(SLOT_MIN_H, b.h * SLOT_HEIGHT));
   const y = Math.max(0, Math.min(100 - h, b.y + b.h / 2 - h / 2));
-  // The marker is one short word, so its own width says nothing about how wide the artwork is. The
-  // box is opened out to the side the marker was set from, as wide as a wordmark of that height
-  // could need, and the renderer fits the real file inside it without distorting it.
   const wide = Math.min(92, Math.max(b.w, h * 3));
-  const x = m.align === 'center' ? b.x + b.w / 2 - wide / 2 : m.align === 'right' ? b.x + b.w - wide : b.x;
-  return { x: Math.max(2, Math.min(98 - wide, x)), y, w: wide, h };
+  const cx = b.x + b.w / 2;
+  return { x: Math.max(2, Math.min(98 - wide, cx - wide / 2)), y, w: wide, h };
 }
 
 export function readSlots(texts: MeasuredText[], imgW: number, imgH: number): Slots {
@@ -644,7 +772,7 @@ export function measuredScene(a: MeasuredSceneAsk): Scene | null {
   // us, not words on the poster, and a "LOGO" left in the pool would be set as an eyebrow.
   const slots = readSlots(a.texts, a.imageWidth, a.imageHeight);
   const marked = !!slots.logo && slots.partners.length >= a.partners;
-  const placed = assignRoles(slots.rest, want, a.imageWidth, a.imageHeight, marked ? null : RESERVED.band);
+  const placed = assignRoles(slots.rest, want, a.imageWidth, a.imageHeight, marked ? null : RESERVED.band, copy);
   if (!placed.some((p) => p.role === 'headline')) return null;
 
   const short = Math.min(a.imageWidth, a.imageHeight);
@@ -677,7 +805,7 @@ export function measuredScene(a: MeasuredSceneAsk): Scene | null {
       lines: role === 'details' || role === 'headline' ? Math.max(1, p.lines ?? Math.round(p.m.height / Math.max(1, p.m.fontSize * p.m.lineHeight))) : 2,
       // The size Seedream set it at, in hundredths of the poster's short side — the renderer takes
       // this as the ceiling and only comes down from it if the brand's own face needs the room.
-      size: (p.m.fontSize / short) * 100,
+      size: ((p.sizePx ?? p.m.fontSize) / short) * 100,
       lineHeight: p.m.lineHeight,
       tracking: p.m.tracking,
       opacity: p.m.opacity
@@ -694,7 +822,17 @@ export function measuredScene(a: MeasuredSceneAsk): Scene | null {
       }
     }
     if (p.m.angle && Math.abs(p.m.angle) > 1.5) layer.angle = Math.max(-30, Math.min(30, p.m.angle));
-    if (role === 'headline' && emphasis) layer.emphasis = layer.color === 'accent' ? 'paper' : 'accent';
+    // The second colour in a headline. The design often drew its emphasised words in a colour of
+    // their own; where the measurement caught that colour on one of the headline's own lines, it is
+    // used, and only otherwise does the brand's accent stand in for it.
+    if (role === 'headline' && emphasis) {
+      const other = a.texts.find(
+        (m) => m.tier === p.m.tier && m.color && m.color !== p.m.color && Math.abs(m.fontSize - p.m.fontSize) < p.m.fontSize * 0.25
+      );
+      const second = other ? snapColor(other.color, kit) : undefined;
+      layer.emphasis =
+        second && second !== 'auto' && second !== layer.color ? second : layer.color === 'accent' ? 'paper' : 'accent';
+    }
     // No panel is drawn behind a button. The shape the model drew it on is part of the picture the
     // words were lifted out of, so it is still there: drawing another one puts a slab on top of it.
     layers.push(layer);

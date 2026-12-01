@@ -89,13 +89,26 @@ Once per run, then once per option (`services/designPoster.ts`, `design/poster.t
    **shape** and the overlay's **style** — field names, tags and CSS, never a poster's words — are
    written to the usage log, so a route that changes can be read and fixed rather than guessed at.
 3. **The scene, in code.** The text-free picture becomes the backdrop. The logo markers come out of
-   the pool first — they are instructions to us, not words on the poster — and the rest of the copy
-   is matched to its measurement: the largest line is the headline, what sits above it the eyebrow,
-   the largest line below it the supporting line, short factual lines the details, a short line low
-   down the button. Each measured colour **snaps to the nearest brand colour**, which turns the
-   model's approximation into the brand's exact value. Each box is given a little headroom and the
-   renderer sets the words at the measured size, coming down from it only where the brand's own
-   typeface needs the room.
+   the pool first — they are instructions to us, not words on the poster — and then each field of
+   our copy is matched **to the block that was drawn for it, by what that block says**. The
+   measurement carries the words it read off the design, and those words are ours: the design was
+   drawn around the very copy we are about to set. They are never used as text, because they are an
+   image model's reading of type and carry its mistakes, but they are reliable enough to say *which*
+   block is which, which is a far weaker claim than spelling. Only what cannot be matched falls back
+   to size and position (largest is the headline, above it the eyebrow, and so on). Size order alone
+   gets it wrong whenever a design sets a date large, which is a commonplace of poster design.
+
+   **The colours are the design's.** A measured colour is corrected to a brand colour only where it
+   was plainly that colour drawn imprecisely; otherwise it is written onto the poster exactly as
+   drawn. Moving every colour to whichever brand role happened to be nearest was substitution rather
+   than replication, and it was the real cause of most of what the contrast check then complained
+   about — the colour was changed, and the artwork was shaded to compensate for having changed it.
+
+   Each box is given a little headroom and the renderer sets the words at the measured size, coming
+   down from it only where the brand's own typeface needs the room. The details are one layer set at
+   one size, so they take the smallest of their measured sizes: the design's hierarchy between date,
+   time and place is lost, which that layer cannot hold anyway, but the stack keeps the footprint it
+   was given instead of collapsing to fit its longest line.
 
    **The line breaks are kept.** A poster's line breaks are composition, not fitting: a headline
    drawn as "A SUMMER / WORTH REMEMBERING" was composed that way, and the break after "summer" gives
@@ -117,15 +130,15 @@ Once per run, then once per option (`services/designPoster.ts`, `design/poster.t
    type that stops being a replica of what was designed.
 4. **Draw, check, repair.** The scene is drawn in a sealed Chromium; every check runs; what fails is
    repaired the way a designer would (a smaller partner strip; a wider or taller box; boxes that give
-   way to each other; words out of the logo's clear space; a bigger logo), twice at most, then
-   shorter words.
+   way to each other; words out of the logo's clear space), twice at most, then shorter words.
 
-   Words that don't read get **colour first** — letting the renderer pick light or dark costs the
-   design nothing — and only then a shade over the artwork behind that one block. Each block gets
-   its own small band, and no more than **a third** of the poster may be shaded at all. One band that
-   every failing block widened is what once turned a poster with words at the top and words at the
-   foot grey from end to end; past the ceiling the poster is simply left as the design made it,
-   which it can be now that contrast never drops a design.
+   **Contrast is never repaired.** The design chose its colours against its own artwork with the
+   whole picture in front of it, and recolouring the words or shading the picture to make a ratio
+   pass changes the design to satisfy a rule borrowed from web accessibility, where 4.5:1 governs
+   body text on a screen; display type on a poster lives happily below it. The ratio is still
+   measured and recorded, because it tells us when **our** words — a different length in a different
+   face — have landed on a different patch of artwork than the colour was picked for. That is a
+   replication fault, reported as one, and never put right by damaging the picture.
 5. **Replication, then review.** Before anyone looks at the poster it is compared with the design it
    came from (`design/replication.ts`): for every block, what was drawn against what the renderer
    produced — the breaks held, the size kept, the place landed on — scored 0–100. This is the
@@ -134,6 +147,25 @@ Once per run, then once per option (`services/designPoster.ts`, `design/poster.t
    poster, kept or dropped ("Design · replication" in the usage log), so a fault in this engine can
    be found without paying for another run to find it. Then, with more than one option, Claude ranks
    them by looking at them.
+
+## Fixing a poster without paying for another
+
+The design and its type measurement are what a run costs. Everything after them — reading the
+measurement, building the scene, drawing it, checking it, repairing it — is arithmetic and a
+headless browser, and costs nothing. So **the lines as they were measured are saved with the
+poster** (`doc.measured`), and any poster we have already paid for can be rebuilt through changed
+code as often as we like:
+
+```
+npm run design:replay -- path/to/draft.json
+```
+
+It re-reads the saved measurement, rebuilds the scene through today's code, renders, checks, and
+scores the result against the design it came from, printing what changed. A fault found in a run is
+fixed and then checked against **that same run**, rather than against a fresh design that is a
+different poster with different faults — and every run ever paid for becomes a permanent test case.
+Drafts made before measurements were kept can still be re-rendered, which exercises the renderer,
+the checks and the repairs, but not the part that reads the measurement.
 
 An option whose design or measurement fails is **dropped**, with the picture kept in the AI usage log
 so the run can be read. It is never given a guessed layout: guessing one is what the engine before
@@ -172,9 +204,17 @@ option**, and with one design a run, that is the cost of a run.
 
 ## The checks (every option, before anyone sees it)
 
-Words: overflow, minimum sizes, contrast (WCAG, against what's actually behind them), overlap,
-covered by something. Logos: minimum size, clear space, cut off, partners outweighing the brand's own
-logo, missing partners.
+Words: every one present, none spilling its space, none off the edge, none overlapping another or
+covered by something. Logos: present, not cut off, inside their clear space, partners all there and
+not colliding. Photographs: present, and consent recorded for pictures of people. Contrast is
+measured and reported but never acted on.
+
+There used to be twenty-six of these and there are now seventeen. The ones that went were the ones
+that second-guessed the design rather than checking our work: type too small, type over a person,
+type across a photo's edge, a logo below *our* minimum height, a partner smaller than *we* would
+have made it, a photo we judged too enlarged. The design decided each of those deliberately. What
+survives all answers one question — **are the words accurate and the logos accurate** — which is
+the only question this engine is entitled to ask.
 
 **Only something broken stops a design** (`design/checks.ts` › `BROKEN`). These checks were written
 when the engine chose its own layout, so every one of them was once a reason to throw a poster away.

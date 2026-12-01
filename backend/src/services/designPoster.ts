@@ -221,7 +221,12 @@ async function onePoster(a: OneAsk): Promise<PosterOption | null> {
     primaryLogo: primary?.id || '',
     campaignLogos: input.campaignLogoIds,
     conceptUrl,
-    references: input.photos.map((p) => p.slot)
+    references: input.photos.map((p) => p.slot),
+    // The measurement, saved with the poster. The design and its measurement are what a run costs;
+    // everything after them is arithmetic and a headless browser. Keeping the lines as they were
+    // measured turns this run into a case we can rebuild through changed code for nothing, as often
+    // as it takes, instead of paying for a new design to find out whether a fix worked.
+    measured: measured.texts
   });
   const brandFonts = brandFontShare(measured.texts, a.families, a.fonts.map((f) => f.slot));
   // Whether the brand's own typeface won the match is the one number that says if the font chain is

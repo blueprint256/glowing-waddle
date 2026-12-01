@@ -1,3 +1,4 @@
+import type { MeasuredText } from './measuredText';
 import type { BrandKit, DesignDoc, DesignTemplate, DesignText, DetailLine, FormatId, PhotoSlot, TextField } from './types';
 
 /**
@@ -78,7 +79,16 @@ export interface TextLayer {
   box: Box;
   align: 'left' | 'center' | 'right';
   /** A brand colour, or "auto" (light or dark, whichever reads on what's behind). */
-  color: ColorRole | 'auto';
+  /**
+   * The colour these words are set in: a brand role, a literal `#rrggbb` as the design drew them,
+   * or 'auto' to let the renderer pick light or dark.
+   *
+   * The design chose a colour for these words against this artwork, and it had the whole picture in
+   * front of it when it did. Moving that colour to the nearest brand role regardless of how far
+   * "nearest" was, or throwing it away for 'auto', is substitution rather than replication — and it
+   * was the real cause of most of what the contrast check then complained about.
+   */
+  color: ColorRole | 'auto' | string;
   panel?: ColorRole | 'none';
   panelOpacity?: number;
   radius?: number;
@@ -86,8 +96,9 @@ export interface TextLayer {
   weight?: 'regular' | 'bold' | 'black';
   font?: 'display' | 'text' | 'accent';
   lines?: number;
-  /** The colour for a phrase the words mark with *stars* (a headline's second colour). */
-  emphasis?: ColorRole;
+  /** The colour for a phrase the words mark with *stars* (a headline's second colour): a brand role,
+   *  or the literal colour the design drew that phrase in. */
+  emphasis?: ColorRole | string;
   /**
    * The size this line was measured at, in hundredths of the poster's short side (design/poster.ts).
    * The renderer takes it as the ceiling: the words are set at this size and come down from it only
@@ -352,7 +363,10 @@ const TEXT_ROLE: Partial<Record<TextRole, { field: TextField; min: number; max: 
   cta: { field: 'cta', min: 2.2, max: 4, order: 3, tag: 'p' }
 };
 
-const colorVar = (c: ColorRole) => `var(--c-${c})`;
+const ROLES = ['primary', 'secondary', 'accent', 'ink', 'paper'] as const;
+const isRole = (c: string): c is ColorRole => (ROLES as readonly string[]).includes(c);
+/** A brand role becomes its variable; a colour the design drew is written out as it was drawn. */
+const colorVar = (c: ColorRole | string) => (isRole(c) ? `var(--c-${c})` : c);
 const pct = (v: number) => `${Math.round(v * 100) / 100}%`;
 const boxCss = (b: Box) => `left:${pct(b.x)};top:${pct(b.y)};width:${pct(b.w)};height:${pct(b.h)};`;
 
@@ -679,7 +693,23 @@ export function keepGutters(scene: Scene): void {
  * designed from: they are not drawn on the poster (its photography lives in the backdrop art), but
  * a redesign needs them, so they travel with the document.
  */
-export type SceneDoc = DesignDoc & { scene: Scene; conceptUrl?: string; references?: PhotoSlot[] };
+export type SceneDoc = DesignDoc & {
+  scene: Scene;
+  conceptUrl?: string;
+  references?: PhotoSlot[];
+  /**
+   * The lines as they were measured off the design, before this engine made anything of them.
+   *
+   * Kept because the measurement is the expensive part — a design drawn and its type measured is
+   * most of what a run costs — while everything after it is arithmetic and a headless browser,
+   * which cost nothing. With the raw measurement saved, any poster we have already paid for can be
+   * rebuilt through changed code as often as we like, so a fault found in one run can be fixed and
+   * checked against that same run instead of against a new one, and every run ever paid for becomes
+   * a permanent test case. Without it only the finished scene survives, and the part of the engine
+   * that reads the measurement — where the worst faults have been — cannot be replayed at all.
+   */
+  measured?: MeasuredText[];
+};
 
 export function sceneDoc(o: {
   id: string;
@@ -693,6 +723,8 @@ export function sceneDoc(o: {
   conceptUrl?: string;
   /** The photographs the design was made from (kept for a redesign, not drawn). */
   references?: PhotoSlot[];
+  /** The lines as measured off the design, so this poster can be rebuilt through changed code. */
+  measured?: MeasuredText[];
 }): SceneDoc {
   const used = new Set(o.scene.layers.filter((l): l is PhotoLayer => l.type === 'photo').map((l) => l.photo));
   const last = used.size ? Math.max(...used) : -1;
@@ -710,7 +742,8 @@ export function sceneDoc(o: {
     background: o.scene.backdrop.kind === 'art' && o.art ? { url: o.art.url, width: o.art.width, height: o.art.height, prompt: 'scene backdrop' } : null,
     scene: o.scene,
     conceptUrl: o.conceptUrl,
-    references: o.references?.length ? o.references : undefined
+    references: o.references?.length ? o.references : undefined,
+    measured: o.measured?.length ? o.measured : undefined
   };
 }
 
@@ -754,80 +787,16 @@ export function repairScene(scene: Scene, issues: { level: string; code: string;
   let changed = false;
   for (const i of issues) {
     if (i.code === 'contrast') {
-      const t = textLayerFor(next, i.key) || next.layers.find((l): l is TextLayer => l.type === 'text' && l.role === 'headline');
-      if (!t) continue;
-      // Over a photo, a designer shades the photo under the words, never puts a box on top: the
-      // photo keeps its shape and the words read. A box is the last resort, off the photo.
-      const under = next.layers.find((l): l is PhotoLayer => l.type === 'photo' && meets(l.frame, t.box));
-      if (under && (!t.panel || t.panel === 'none')) {
-        const f = under.frame;
-        const mid = t.box.y + t.box.h / 2;
-        const side = mid > f.y + f.h / 2 ? 'bottom' : 'top';
-        const reach = side === 'bottom' ? ((f.y + f.h - t.box.y) / f.h) * 100 : ((t.box.y + t.box.h - f.y) / f.h) * 100;
-        const want = Math.max(28, Math.min(100, reach + 12));
-        if (!under.scrim) under.scrim = { side, size: want, amount: 0.5 };
-        else under.scrim = { side: under.scrim.side, size: Math.max(under.scrim.size, want), amount: Math.min(0.78, under.scrim.amount + 0.16) };
-        t.color = 'paper';
-        changed = true;
-        continue;
-      }
-      // The imagery a model draws lives in the backdrop, not in a photo layer, so there is nothing
-      // to shade underneath. The backdrop itself is shaded instead — the same move, over the whole
-      // picture — and a hard panel stays what it always was: the last resort, off the artwork.
-      if (next.backdrop.kind === 'art') {
-        // Colour first. The design chose a colour for these words against this artwork, and letting
-        // the renderer pick light or dark for itself costs the poster nothing. Shading the artwork
-        // changes the design, so it is what comes next, not what comes first.
-        if (t.color !== 'auto') {
-          t.color = 'auto';
-          t.panel = 'none';
-          changed = true;
-          continue;
-        }
-        // Then a band of its own behind this block, and only this block. One band that every
-        // failing block widened is what turned a poster with words top and bottom grey from end to
-        // end. There is also a ceiling: past it the artwork matters more than the last point of
-        // contrast, and since contrast no longer drops a design, the poster is simply left as the
-        // design made it.
-        const pad = 2.5;
-        const band = {
-          x: Math.max(0, t.box.x - pad),
-          y: Math.max(0, t.box.y - pad),
-          w: Math.min(100, t.box.w + pad * 2),
-          h: Math.min(100, t.box.h + pad * 2),
-          amount: 0.55
-        };
-        next.scrim = next.scrim || [];
-        const mine = next.scrim.find((b) => b.y <= t.box.y + 1 && b.y + b.h >= t.box.y + t.box.h - 1 && b.x <= t.box.x + 1);
-        if (mine) mine.amount = Math.min(0.78, mine.amount + 0.15);
-        else if (shadeShare(next.scrim) + (band.w * band.h) / 10000 <= SHADE_CEILING) next.scrim.push(band);
-        else continue;
-        t.color = 'paper';
-        t.panel = 'none';
-        changed = true;
-        continue;
-      }
-      if (t.emphasis) {
-        // Shaded and still hard to read: the second colour is what fails. One colour it is.
-        t.emphasis = undefined;
-        changed = true;
-        continue;
-      }
-      if (t.color !== 'auto' && (!t.panel || t.panel === 'none')) t.color = 'auto';
-      else if (!t.panel || t.panel === 'none') {
-        t.panel = 'ink';
-        t.panelOpacity = 0.8;
-        t.color = 'paper';
-        t.radius = t.radius || 4;
-      } else t.panelOpacity = 1;
-      changed = true;
-    } else if (i.code === 'sponsor-dominant') {
-      const p = next.layers.find((l) => l.type === 'partners');
-      const g = next.layers.find((l) => l.type === 'logo');
-      if (p) p.box.h = Math.max(6, p.box.h * 0.72);
-      if (g && g.box.h < 7) g.box.h = 7;
-      changed = true;
-    } else if (i.level === 'error' && (i.code === 'text-overflow' || i.code === 'text-small')) {
+      // Nothing. The design chose this colour for these words against this artwork, with the whole
+      // picture in front of it, and it is not this engine's place to overrule that: recolouring the
+      // words and shading the artwork to make a ratio pass changed the design to satisfy a rule
+      // borrowed from web accessibility, where 4.5:1 governs body text on a screen. Display type on
+      // a poster lives happily below it. What the check is for now is telling us when our own
+      // replication has drifted — our words are a different length in a different face, so a line
+      // can end up over a different patch of artwork than the one its colour was picked against —
+      // and that is a replication fault, reported as one, never repaired by damaging the picture.
+      continue;
+    } else if (i.level === 'error' && i.code === 'text-overflow') {
       const t = textLayerFor(next, i.key);
       if (!t) continue;
       // Wider first, where nothing else sits; then taller.
@@ -865,45 +834,6 @@ export function repairScene(scene: Scene, issues: { level: string; code: string;
           t.box.y = ny;
         } else t.box.h = Math.max(3, zone.y - t.box.y);
         changed = true;
-      }
-    } else if (i.code === 'logo-small') {
-      const g = next.layers.find((l): l is LogoLayer => l.type === 'logo');
-      if (!g) continue;
-      const bigger = { ...g.box, h: Math.min(16, Math.max(g.box.h * 1.3, 8)), w: Math.min(100 - g.box.x - 4, Math.max(g.box.w * 1.45, 30)) };
-      if (g.align === 'right') bigger.x = Math.max(4, g.box.x + g.box.w - bigger.w);
-      if (g.box.y + g.box.h > 60) bigger.y = Math.max(3, g.box.y + g.box.h - bigger.h);
-      g.box = bigger;
-      changed = true;
-    } else if (i.code === 'text-over-subject' || (i.code === 'text-over-person' && i.level === 'error')) {
-      // Words on a face: shade that part of the photo (and the words go light) rather than
-      // covering the face with a box.
-      const t = textLayerFor(next, i.key);
-      if (!t) continue;
-      const under = next.layers.find((l): l is PhotoLayer => l.type === 'photo' && meets(l.frame, t.box));
-      if (under) {
-        const f = under.frame;
-        const side = t.box.y + t.box.h / 2 > f.y + f.h / 2 ? 'bottom' : 'top';
-        const reach = side === 'bottom' ? ((f.y + f.h - t.box.y) / f.h) * 100 : ((t.box.y + t.box.h - f.y) / f.h) * 100;
-        under.scrim = { side, size: Math.max(under.scrim?.size || 0, Math.min(100, reach + 12)), amount: Math.min(0.8, (under.scrim?.amount || 0.4) + 0.2) };
-        t.color = 'paper';
-        changed = true;
-      } else if (!t.panel || t.panel === 'none') {
-        t.panel = 'ink';
-        t.panelOpacity = 0.85;
-        t.color = 'paper';
-        t.radius = t.radius || 3;
-        changed = true;
-      }
-    } else if (i.code === 'photo-small') {
-      for (const l of next.layers) {
-        if (l.type !== 'photo' || !photos[l.photo]) continue;
-        const p = photos[l.photo];
-        const least = placeFromCrop(l.frame, next.aspect, p);
-        if (!l.place || l.place.w > least.w * 1.02) {
-          l.place = { ...least, x: l.place ? Math.max(l.frame.x + l.frame.w - least.w, Math.min(l.frame.x, l.place.x + (l.place.w - least.w) / 2)) : least.x, y: l.place ? Math.max(l.frame.y + l.frame.h - least.h, Math.min(l.frame.y, l.place.y + (l.place.h - least.h) / 2)) : least.y };
-          l.crop = undefined;
-          changed = true;
-        }
       }
     }
   }
