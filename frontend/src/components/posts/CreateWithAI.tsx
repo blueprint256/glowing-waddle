@@ -441,7 +441,9 @@ export default function CreateWithAI({ task, title, brief, brandLogo, usage, mod
             disabled={outOfPictures || Boolean(busy) || (mode === 'poster' && !kit && !kitError)}
             onClick={go}
           >
-            {mode === 'poster' ? ((task?.aiDrafts || []).some((d) => d.kind === 'design') ? 'Design new options' : 'Design 3 options') : 'Create photo'}
+            {/* One design a run while the engine is being ironed out (DESIGN_OPTIONS, services/designPipeline.ts).
+                Promising three and handing over one is the app telling the person something untrue. */}
+            {mode === 'poster' ? ((task?.aiDrafts || []).some((d) => d.kind === 'design') ? 'Design another' : 'Design a poster') : 'Create photo'}
           </Button>
           <Typography sx={{ fontSize: 12.5, color: outOfPictures ? 'var(--danger-text)' : 'var(--text-muted)' }}>
             {outOfPictures
