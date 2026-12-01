@@ -12,7 +12,11 @@ import { applyEdits, applyTextEdits, editPrompt, EDIT_SYSTEM, EDIT_TOOL, type Ed
 import { callClaudeTool, DESIGN_MODELS } from '../design/claude';
 import { brokenIssues, editableAreas, hasErrors, isBroken } from '../design/checks';
 import { keepGutters, oldScene, repairScene, separateText, templateForDoc, type SceneDoc } from '../design/scene';
-import { restoreInk } from './designInk';
+import { inkFromDesign, restoreInk } from './designInk';
+import { brandFontFiles } from './designFonts';
+import { layerizeText } from './falService';
+import { measuredScene } from '../design/poster';
+import sharp from 'sharp';
 import type { BrandKit } from '../design/types';
 
 /**
@@ -50,6 +54,8 @@ export interface EditRequest {
   text?: TextEdits;
   request?: string;
   ops?: EditOp[];
+  /** Measure the design again and rebuild the poster from it (design/README › Fixing a poster). */
+  remeasure?: boolean;
 }
 
 /** The operations the app's buttons may send directly (no AI). */
@@ -73,6 +79,15 @@ export async function editDesign(task: ITask, ref: string, edit: EditRequest, us
   const { design, draft: source } = findDesign(task, ref);
   let doc = sceneDocOf(design);
   const kit = engineKit(await loadBrandKit(task.ownerId));
+
+  // The same design, measured again and rebuilt through the engine as it is now. Nothing is drawn:
+  // the poster keeps its design exactly, and only the reading of it and everything after is redone.
+  if (edit.remeasure) {
+    const again = await remeasure(doc, kit, userId);
+    if (!again) throw new DesignError(422, 'This poster\u2019s design couldn\u2019t be measured again just now.');
+    const draft = await renderAndKeep(task, again, kit, { prompt: 'Measured again', from: source ? source.url : task.designedImage || undefined, why: again.scene.improvements });
+    return { draft, reply: 'Measured again and rebuilt from the same design.' };
+  }
   // Words whose colour an older engine overwrote get it back from the design they came from, so a
   // poster made before this one stopped repairing contrast is set in the colours it was drawn in.
   doc = await restoreInk(doc, loader);
@@ -121,6 +136,49 @@ export async function editDesign(task: ITask, ref: string, edit: EditRequest, us
 
   const draft = await renderAndKeep(task, doc, kit, { prompt: edit.request || 'Edited on the poster', from: source ? source.url : task.designedImage || undefined, why: design.why });
   return { draft, reply, refused };
+}
+
+/**
+ * A poster rebuilt from its own design, measured afresh.
+ *
+ * The design is what a person judged and what we are reproducing, so it is kept exactly: the image
+ * model draws nothing. Only the type measurement runs again, and everything after it — reading the
+ * measurement, colours off the design, the scene, the fit — goes through the engine as it is today.
+ * This is how a poster made before an improvement gets the improvement, for the price of the
+ * measurement alone; and the measurement is saved with it, so it never needs paying for again.
+ */
+async function remeasure(doc: SceneDoc, kit: BrandKit, userId: Id): Promise<SceneDoc | null> {
+  if (!doc.conceptUrl) return null;
+  const image = await loader(doc.conceptUrl);
+  const meta = await sharp(image).metadata();
+  const width = meta.width || 1024;
+  const height = meta.height || 1280;
+  const fonts = await brandFontFiles(kit).catch(() => []);
+  const started = Date.now();
+  let measured: Awaited<ReturnType<typeof layerizeText>>;
+  try {
+    measured = await layerizeText({ image, fonts, userId, promptName: 'Design · type measurement (again)' });
+  } catch (error: any) {
+    await logUsage(userId, 'Design · type measurement (again)', 'fal/ideogram-layerize', { input: 0, output: 0 }, 0, Date.now() - started, false, String(error?.message || error).slice(0, 500));
+    return null;
+  }
+  if (!measured.texts.length) return null;
+  const texts = await inkFromDesign(image, measured.texts, width, height);
+  const scene = measuredScene({ texts, imageWidth: width, imageHeight: height, copy: doc.text, kit, partners: (doc.sponsors || []).length });
+  if (!scene) return null;
+  if (doc.scene.copy.social) scene.copy.social = doc.scene.copy.social;
+  if (doc.scene.copy.web) scene.copy.web = doc.scene.copy.web;
+  separateText(scene);
+  keepGutters(scene);
+  const base = await sharp(measured.base).resize(width, height, { fit: 'fill' }).jpeg({ quality: 92 }).toBuffer();
+  const url = await uploadBufferToS3(base, 'image/jpeg', 'design-backgrounds');
+  return {
+    ...doc,
+    scene,
+    text: scene.copy,
+    measured: texts,
+    background: { ...(doc.background || {}), url, width, height }
+  } as SceneDoc;
 }
 
 /**

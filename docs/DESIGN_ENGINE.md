@@ -165,7 +165,11 @@ scores the result against the design it came from, printing what changed. A faul
 fixed and then checked against **that same run**, rather than against a fresh design that is a
 different poster with different faults — and every run ever paid for becomes a permanent test case.
 Drafts made before measurements were kept can still be re-rendered, which exercises the renderer,
-the checks and the repairs, but not the part that reads the measurement.
+the checks and the repairs, but not the part that reads the measurement. For those there is a
+middle way: **measure the same design again** (`remeasure: true` on a poster edit). The image model
+draws nothing — the design a person judged is kept exactly — and only the type measurement runs
+again, about 9 US cents, with everything after it going through the engine as it is today. The
+measurement is saved with the result, so that poster never needs paying for again either.
 
 An option whose design or measurement fails is **dropped**, with the picture kept in the AI usage log
 so the run can be read. It is never given a guessed layout: guessing one is what the engine before

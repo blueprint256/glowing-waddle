@@ -539,7 +539,7 @@ export function sceneTemplate(scene: Scene, id: string, format: FormatId, photos
         // With a measurement, that size leads and the computed one is only a ceiling for safety.
         // Both are in cqw: a measured size is already a share of the poster's short side.
         const size = layer.size ? Math.min(layer.size, Math.max(one, two) * 1.3) : Math.max(one, two);
-        css.push(`.${c} { gap: ${(per * 0.18).toFixed(2)}cqw; } .${c} .sc-detail { display: flex; align-items: flex-start; gap: 0.5em; font-family: var(--f-display); font-weight: 700; font-size: clamp(2.1cqmin, ${size.toFixed(2)}cqw, 4.8cqmin); line-height: 1.18; justify-content: ${align}; } .${c} .sc-detail svg { margin-top: 0.1em; }`);
+        css.push(`.${c} { gap: ${(per * 0.18).toFixed(2)}cqw; } .${c} .sc-detail { display: flex; align-items: flex-start; gap: 0.5em; font-family: var(--f-display); font-weight: 700; font-size: clamp(2.1cqmin, ${size.toFixed(2)}cqw, 4.8cqmin); line-height: 1.18; justify-content: ${align};${layer.upper ? ' text-transform: uppercase;' : ''} } .${c} .sc-detail svg { margin-top: 0.1em; }`);
         css.push(`.${c} .sc-detail svg { width: 1em; height: 1em; flex: none; }`);
       } else if (layer.role === 'badge') {
         parts.push(`<div class="sc-r ${c}" data-badge style="align-items:center;text-align:center"><span data-badge-top></span><span data-badge-main style="font-size:2.2em;line-height:1;font-weight:900"></span><span data-badge-bottom></span></div>`);

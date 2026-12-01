@@ -345,13 +345,23 @@ function overlayLines(html: string): { lines: Line[]; width: number; height: num
       tier: TIERS[family],
       fontName: family || undefined,
       tracking: tracking !== undefined && Math.abs(tracking) < 1 ? tracking : undefined,
-      upper: transform === 'uppercase',
+      // Set in capitals, however that came about. A design that draws its words in capitals does so
+      // with the letters themselves rather than with a style, so the transform alone misses it and our
+      // sentence-case copy came out in sentence case over a design drawn in capitals. The drawn text
+      // is never used as words, but it is good enough to say what case they were drawn in.
+      upper: transform === 'uppercase' || drawnInCapitals(text),
       opacity: opacity !== undefined && opacity > 0 && opacity < 1 ? opacity : undefined,
       weight
     });
   }
   return { lines, width, height };
 }
+
+/** Letters, at least two of them, and every one a capital. */
+export const drawnInCapitals = (text: string): boolean => {
+  const letters = (text || '').replace(/[^\p{L}]/gu, '');
+  return letters.length >= 2 && letters === letters.toUpperCase() && letters !== letters.toLowerCase();
+};
 
 /** Lines of one paragraph: same slot, same edge, same size, one line apart. */
 function sameBlock(a: Line, b: Line): boolean {
