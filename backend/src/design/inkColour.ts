@@ -22,9 +22,6 @@ export interface Ink {
 const hex2 = (v: number) => Math.max(0, Math.min(255, Math.round(v))).toString(16).padStart(2, '0');
 const toHex = (r: number, g: number, b: number) => `#${hex2(r)}${hex2(g)}${hex2(b)}`;
 
-/** Perceived lightness, 0..1. Enough to tell ink from ground; not a colour space. */
-const lum = (r: number, g: number, b: number) => (0.2126 * r + 0.7152 * g + 0.0722 * b) / 255;
-
 /** How far apart two colours are, 0..~442 in plain RGB distance. */
 const far = (a: number[], b: number[]) => Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]);
 
@@ -74,17 +71,16 @@ export function inkFromPixels(data: Uint8Array | Buffer, width: number, height: 
   const ink = all.filter((v) => far(v.c, ground.c) >= APART).sort((a, b) => b.n - a.n)[0];
   if (!ink) return null;
 
-  // Everything of roughly that colour is the same ink, so the share counts all of it: one letter
-  // shape is a small part of its box, and a share says how much to trust the reading.
-  const share = all.filter((v) => far(v.c, ink.c) < APART).reduce((t, v) => t + v.n, 0) / seen;
-  // Weighted towards the body of the stroke rather than its edge: the darkest or lightest tenth of
-  // the ink bins, whichever way the ink runs from its ground.
-  const darker = lum(ink.c[0], ink.c[1], ink.c[2]) < lum(ground.c[0], ground.c[1], ground.c[2]);
-  const body = all
-    .filter((v) => far(v.c, ink.c) < APART)
-    .sort((a, b) => (darker ? lum(a.c[0], a.c[1], a.c[2]) - lum(b.c[0], b.c[1], b.c[2]) : lum(b.c[0], b.c[1], b.c[2]) - lum(a.c[0], a.c[1], a.c[2])))[0];
-  const c = body ? body.c : ink.c;
-  return { hex: toHex(c[0], c[1], c[2]), share };
+  // Everything of roughly that colour is the same ink, averaged by how many pixels were each shade.
+  // The average is the body of the stroke, because the body is most of it: a letter's edge is a thin
+  // fringe between ink and ground, and the compression a design arrives in scatters darker and
+  // lighter pixels around every stroke. Taking the darkest of them instead read this poster's slate
+  // headline as near-black, several shades from what was drawn. The share counts the whole cluster,
+  // because one letter shape is a small part of its box and the share says how far to trust this.
+  const same = all.filter((v) => far(v.c, ink.c) < APART);
+  const n = same.reduce((t, v) => t + v.n, 0);
+  const c = [0, 1, 2].map((i) => same.reduce((t, v) => t + v.c[i] * v.n, 0) / n);
+  return { hex: toHex(c[0], c[1], c[2]), share: n / seen };
 }
 
 /** A box given in percentages, as pixels of an image, clamped inside it and never empty. */

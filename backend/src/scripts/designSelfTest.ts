@@ -790,12 +790,24 @@ async function main() {
     const slate = [61, 90, 115];
     const clay = [217, 119, 87];
     const read = (g: number[], k: number[], cov: number) => inkFromPixels(region(200, 140, g, k, cov), 200, 140);
+    // Real designs arrive compressed, which scatters darker and lighter pixels around every stroke.
+    // The ink is the cluster's average, not its darkest shade: taking the darkest read a slate
+    // headline as near-black, several shades from what was drawn.
+    const scattered = (() => {
+      const w = 200;
+      const h = 140;
+      const d = Buffer.alloc(w * h * 3);
+      for (let i = 0; i < w * h; i++) [d[i * 3], d[i * 3 + 1], d[i * 3 + 2]] = cream;
+      for (let y = 0; y < 21; y++) for (let x = 0; x < w; x++) { const i = (y * w + x) * 3; const j = ((x + y) % 7 - 3) * 4; for (let c = 0; c < 3; c++) d[i + c] = slate[c] + j; }
+      return inkFromPixels(d, w, h);
+    })();
     const at = boxPixels({ x: 50, y: 25, w: 40, h: 10 }, 1024, 1280);
     const offEdge = boxPixels({ x: 95, y: 95, w: 40, h: 40 }, 1024, 1280);
     check(
       read(cream, slate, 0.15)?.hex === '#3d5a73' &&
         read(slate, cream, 0.15)?.hex === '#faf9f5' &&
         read(cream, clay, 0.1)?.hex === '#d97757' &&
+        scattered?.hex === '#3d5a73' &&
         // No words in the region: no colour, rather than a guess at one.
         read(cream, cream, 0.5) === null &&
         inkFromPixels(Buffer.alloc(3), 50, 50) === null &&
