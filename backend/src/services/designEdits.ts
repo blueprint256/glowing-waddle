@@ -10,7 +10,7 @@ import { uploadBufferToS3 } from '../utils/s3Service';
 import { renderDesign } from '../design/renderer';
 import { applyEdits, applyTextEdits, editPrompt, EDIT_SYSTEM, EDIT_TOOL, type EditOp, type TextEdits } from '../design/edits';
 import { callClaudeTool, DESIGN_MODELS } from '../design/claude';
-import { editableAreas, hasErrors } from '../design/checks';
+import { brokenIssues, editableAreas, hasErrors, isBroken } from '../design/checks';
 import { keepGutters, repairScene, separateText, templateForDoc, type SceneDoc } from '../design/scene';
 import type { BrandKit } from '../design/types';
 
@@ -164,8 +164,11 @@ async function renderAndKeep(task: ITask, doc0: SceneDoc, kit: BrandKit, o: { pr
       }
     }
   }
-  if (hasErrors(result.report.issues)) {
-    const first = result.report.issues.find((i) => i.level === 'error')!;
+  // An edit is refused only for something broken (design/checks.ts › BROKEN). Refusing a person's
+  // own change because our contrast rule disagrees with the design they are editing is a worse
+  // answer than making the change.
+  if (isBroken(result.report.issues)) {
+    const first = brokenIssues(result.report.issues)[0]!;
     throw new DesignError(422, `${first.message} Try fewer words or another change.`);
   }
   const url = await uploadBufferToS3(result.file, 'image/jpeg', 'post-pictures');

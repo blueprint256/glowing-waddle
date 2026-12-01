@@ -686,6 +686,22 @@
           else hi = mid;
         }
         setAll(lo);
+        // Words set with the design's own line breaks are held on their lines (white-space: pre) and
+        // the size comes down to suit. If even the smallest size can't hold them \u2014 the copy grew
+        // since the design was drawn \u2014 the hold is let go for this block alone and it is fitted
+        // again by wrapping. Keeping the break matters; keeping it at the cost of losing the words
+        // off the poster does not.
+        if (overflows(box) && getComputedStyle(el).whiteSpace === 'pre') {
+          members.forEach(function (m) { m.style.whiteSpace = 'normal'; m.setAttribute('data-rewrapped', '1'); });
+          lo = min;
+          hi = Math.max(min, max);
+          for (var j = 0; j < 16; j++) {
+            var m2 = (lo + hi) / 2;
+            setAll(m2);
+            if (fits()) lo = m2; else hi = m2;
+          }
+          setAll(lo);
+        }
         members.forEach(function (m) { m.setAttribute('data-fitted', String(Math.round(lo * 10) / 10)); });
       });
   }
@@ -915,6 +931,10 @@
         var em = el.querySelector('em');
         if (em) m.emColor = getComputedStyle(em).color;
         m.lines = lineCount(el);
+        // The design's own line breaks were held but had to be let go for this block (the copy grew
+        // since the design was drawn). Reported, because it is the one thing in the type that stops
+        // being a replica of what was designed.
+        if (el.getAttribute('data-rewrapped') === '1') m.rewrapped = true;
         var box = el.hasAttribute('data-fit') ? fitBox(el) : null;
         why = [];
         if (box && overflows(box)) why.push('box ' + box.scrollHeight + '/' + box.clientHeight + ' ' + box.scrollWidth + '/' + box.clientWidth);

@@ -23,11 +23,14 @@ export interface PostImageHistory {
 /** A poster made by the design engine: everything needed to render it again or edit it. */
 export interface PostDesign {
   doc: any; // design/types DesignDoc
-  /** Problems the code checks found (warnings only: options with errors aren't kept). */
+  /** Problems the code checks found. Only something broken keeps an option off the poster now
+   *  (design/checks.ts › BROKEN); the rest is recorded and scored. */
   issues?: { level: string; code: string; message: string }[];
   /** The critic's 0–10 and its one-line note. */
   score?: number;
   note?: string;
+  /** 0–100: how faithfully this poster reproduced the design it was measured from. */
+  replication?: number;
   why?: string;
   jobId?: string;
   /** Where each editable line sits on the picture (0..1), for tap-to-edit. */

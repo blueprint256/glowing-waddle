@@ -200,11 +200,58 @@ export function runChecks({ template, doc, kit, report, contrasts }: CheckInput)
   });
 }
 
-/** A simple score from the checks: 100 is clean; errors cost a lot, warnings a little. */
+/**
+ * What is actually broken, as against what is merely not how we would have done it.
+ *
+ * These checks were written when the engine chose its own layout, so every one of them was a
+ * reason to throw a poster away. That is the wrong gate now. The layout comes from a design model
+ * that composes type and image together, and most of what these checks object to is that model's
+ * judgement rather than a fault: type that sits over a person is usually deliberate, a line set
+ * small is usually a hierarchy, and our logo clear space is our rule and not a defect in the
+ * design. Binning those posters threw away good work and left us serving plain layouts built in
+ * code — which is to say, we were failing the design for our own shortcomings.
+ *
+ * So only this list drops an option. Each one is something a person would call broken on sight:
+ * words off the poster or spilling their space, words or a logo covered, a logo or partner missing
+ * or cut, a photo of people with no consent recorded. Everything else is scored, not gated — it
+ * costs the poster its place in the ranking and is repaired where it can be, and the poster still
+ * reaches the person, because a poster with middling contrast beats no poster at all.
+ */
+export const BROKEN = new Set([
+  'off-poster',
+  'text-overflow',
+  'text-covered',
+  'text-overlap',
+  'badge-covers-text',
+  'no-logo',
+  'logo-cut',
+  'campaign-alone',
+  'sponsors-missing',
+  'sponsor-cut',
+  'sponsor-collide',
+  'sponsor-overlap',
+  'photo-missing',
+  'consent'
+]);
+
+/** The issues that are reason enough to drop the option. */
+export const brokenIssues = (issues: DesignIssue[]) => issues.filter((i) => i.level === 'error' && BROKEN.has(i.code));
+
+/** Whether this poster is broken, rather than merely imperfect. The gate. */
+export const isBroken = (issues: DesignIssue[]) => issues.some((i) => i.level === 'error' && BROKEN.has(i.code));
+
+/**
+ * A simple score from the checks: 100 is clean. Something broken costs most, an error that is not
+ * broken costs enough to lose a poster its place in the ranking, a warning costs a little.
+ */
 export function checkScore(issues: DesignIssue[]): number {
-  return Math.max(0, 100 - issues.reduce((s, i) => s + (i.level === 'error' ? 30 : 6), 0));
+  return Math.max(
+    0,
+    100 - issues.reduce((s, i) => s + (i.level !== 'error' ? 6 : BROKEN.has(i.code) ? 30 : 12), 0)
+  );
 }
 
+/** Anything the checks call an error, broken or not: what the repairs try to put right. */
 export const hasErrors = (issues: DesignIssue[]) => issues.some((i) => i.level === 'error');
 
 /** Where each editable thing sits on the poster (0..1 of its width and height), so the app can

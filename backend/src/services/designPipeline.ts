@@ -21,7 +21,8 @@ import { copyWithoutAI } from '../design/brief';
 import { POSTER_ASPECT, fallbackScene, keepGutters, repairScene, sceneDoc, sceneTemplate, separateText, type SceneDoc } from '../design/scene';
 import { posterOptions, type PosterOption } from './designPoster';
 import { CRITIC_SYSTEM, CRITIC_TOOL, applyRanking, type CriticRanking } from '../design/critic';
-import { checkScore, editableAreas, hasErrors } from '../design/checks';
+import { brokenIssues, checkScore, editableAreas, hasErrors, isBroken } from '../design/checks';
+import { replication, replicationNote, type Replication } from '../design/replication';
 import type { BrandKit, FormatId, PhotoSlot, SponsorSlot } from '../design/types';
 
 /**
@@ -32,6 +33,15 @@ import type { BrandKit, FormatId, PhotoSlot, SponsorSlot } from '../design/types
  */
 
 type Id = mongoose.Types.ObjectId;
+
+/**
+ * How many designs one run makes, whatever the request asks for.
+ *
+ * One, deliberately, while the engine is being ironed out: a run designs once and measures once, so
+ * a defect shows up as itself instead of being hidden by a sibling option that happened to survive,
+ * and a run costs about a third of what three cost. Raise it once replication is reliable.
+ */
+const DESIGN_OPTIONS = 1;
 
 export class DesignError extends Error {
   constructor(public readonly status: number, message: string) {
@@ -115,6 +125,12 @@ interface Rendered {
   option: PosterOption;
   result: RenderResult;
 }
+
+/**
+ * How faithfully a rendered poster reproduces the design it was measured from (design/replication.ts).
+ * Worked out fresh each time a poster is rendered, because a repair changes it.
+ */
+const fidelity = (r: Rendered): Replication => replication(r.option.doc.scene, r.result.report);
 
 async function renderOption(option: PosterOption, kit: BrandKit): Promise<Rendered> {
   const result = await renderDesign(option.design, option.doc, kit, loader, { type: 'jpeg', quality: 90 });
@@ -243,7 +259,7 @@ export async function runDesignJob(job: IDesignJob): Promise<void> {
       campaignLogoIds,
       campaign: campaign?.name,
       voice,
-      count: Math.min(3, count),
+      count: Math.min(DESIGN_OPTIONS, count),
       // DESIGN_BUDGET caps what one poster may spend (US$): options come off the run before
       // anything is spent, rather than a run stopping half-way with the money already gone.
       budget: Number(process.env.DESIGN_BUDGET) > 0 ? Number(process.env.DESIGN_BUDGET) : undefined,
@@ -278,7 +294,7 @@ export async function runDesignJob(job: IDesignJob): Promise<void> {
       return { doc, design: sceneTemplate(scene, id, format, doc.photos), why: 'A clean layout from your brief', cost: 0, brandFonts: 1 };
     });
   };
-  if (!options.length) options = fallbacks(Math.min(2, count));
+  if (!options.length) options = fallbacks(Math.min(DESIGN_OPTIONS, count));
 
   // 3) Render and check.
   await stage(job, 'rendering', 0.6);
@@ -311,28 +327,43 @@ export async function runDesignJob(job: IDesignJob): Promise<void> {
         if (!TEXT_KEYS.includes(k) || typeof v !== 'string' || !v.trim()) continue;
         (doc.text as any)[k] = v.trim();
         (doc.scene.copy as any)[k] = v.trim();
+        // These are no longer the words the design was drawn around, so there is no drawn break left
+        // to hold: the block is free to wrap again. Holding a break that belongs to words we have
+        // just replaced is holding nothing.
+        for (const l of doc.scene.layers) if (l.type === 'text' && l.role === k) delete l.breaks;
       }
       const again = await renderOption({ ...failing[i].option, doc }, kit);
       rendered = rendered.map((r) => (r === failing[i] ? again : r));
     }
   }
-  // What still fails is kept in the AI usage log (render, concept, what failed), so it can be fixed.
+  // What still fails is kept in the AI usage log (render, concept, what failed), so it can be
+  // fixed. Whether it was broken or merely imperfect is written down with it, because the two are
+  // worth very different amounts of attention: a broken poster is a defect in this engine, an
+  // imperfect one is usually the design model's judgement disagreeing with a rule of ours.
   for (const r of rendered.filter((x) => hasErrors(x.result.report.issues) && x.option.conceptUrl)) {
     const renderUrl = await uploadBufferToS3(r.result.file, r.result.contentType || 'image/jpeg', 'design-backgrounds').catch(() => '');
     const errs = r.result.report.issues.filter((i) => i.level === 'error').map((i) => `${i.code}${i.key ? `(${i.key})` : ''}: ${i.message}`);
-    await logUsage(userId, 'Design · scene checks', 'design/checks', { input: 0, output: 0 }, 0, 0, false, `${errs.join(' | ')} · render: ${renderUrl} · concept: ${r.option.conceptUrl}`.slice(0, 1900));
+    const verdict = isBroken(r.result.report.issues) ? 'dropped' : 'kept';
+    await logUsage(userId, 'Design · scene checks', 'design/checks', { input: 0, output: 0 }, 0, 0, false, `${verdict}: ${errs.join(' | ')} · render: ${renderUrl} · concept: ${r.option.conceptUrl}`.slice(0, 1900));
   }
-  let good = rendered.filter((r) => !hasErrors(r.result.report.issues));
+  // The gate: broken, not imperfect (design/checks.ts › BROKEN). A poster whose contrast is middling
+  // or whose type sits over a person is served and scored down, because the design model composed it
+  // that way and the alternative is a plain layout from code, which is worse by any measure.
+  let good = rendered.filter((r) => !isBroken(r.result.report.issues));
+  // What was dropped, and why, so the person is told rather than quietly handed a code poster.
+  const binned = rendered
+    .filter((r) => isBroken(r.result.report.issues))
+    .map((r) => brokenIssues(r.result.report.issues)[0]?.message.replace(/\.$/, '') || 'something broken');
   // Too few clean posters: plain ones from code make up the number.
-  const wanted = Math.min(count, 2);
+  const wanted = Math.min(count, DESIGN_OPTIONS);
   if (good.length < wanted) {
     for (const o of fallbacks(wanted - good.length, good.length)) {
       const r = await renderOption(o, kit);
-      if (!hasErrors(r.result.report.issues)) good.push(r);
+      if (!isBroken(r.result.report.issues)) good.push(r);
     }
   }
   if (!good.length) {
-    const errors = rendered.flatMap((r) => r.result.report.issues.filter((i) => i.level === 'error'));
+    const errors = rendered.flatMap((r) => brokenIssues(r.result.report.issues));
     const has = (c: string) => errors.some((e) => e.code === c);
     const hint = has('text-over-subject') || has('text-over-person')
       ? 'The words would cover the people in the photo. Try a photo with more space beside the people, or fewer words.'
@@ -342,12 +373,38 @@ export async function runDesignJob(job: IDesignJob): Promise<void> {
     throw new DesignError(422, hint);
   }
 
-  // 5) Review: the critic ranks the clean options by looking at them.
+  // 5) Review. Before anyone looks at the poster, it is compared with the design it came from: the
+  // engine's job is replication, so "how close is this to what was drawn" is the measure that says
+  // whether the engine worked. It is recorded for every poster, kept or dropped, because that log is
+  // how a fault here gets found without paying for another run to find it.
+  const fid = new Map<Rendered, Replication>();
+  for (const r of rendered) {
+    const f = fidelity(r);
+    fid.set(r, f);
+    if (!r.option.conceptUrl) continue;
+    const worst = f.faults.slice(0, 4).map((x) => x.message).join(' ');
+    await logUsage(
+      userId,
+      'Design · replication',
+      'design/replication',
+      { input: 0, output: 0 },
+      0,
+      0,
+      f.score >= 80,
+      `${replicationNote(f)}${worst ? ` · ${worst}` : ''} · concept: ${r.option.conceptUrl}`.slice(0, 1900)
+    );
+  }
+  const faithful = (r: Rendered) => fid.get(r)?.score ?? 0;
+
   await stage(job, 'reviewing', 0.85);
   const ranking = apiKey ? await critic(good, apiKey, userId) : null;
   let ranked = applyRanking(good, ranking);
   if (ranked.some((r) => !r.reject)) ranked = ranked.filter((r) => !r.reject);
-  if (!ranking) ranked.sort((a, b) => checkScore(b.item.result.report.issues) - checkScore(a.item.result.report.issues));
+  // The critic judges the poster as it finds it; replication judges whether we built what was
+  // designed. Where the critic has no opinion, replication and the checks decide the order between
+  // them, and a poster that reproduced its design faithfully goes first.
+  if (!ranking) ranked.sort((a, b) => checkScore(b.item.result.report.issues) + faithful(b.item) - (checkScore(a.item.result.report.issues) + faithful(a.item)));
+  else ranked.sort((a, b) => (b.score ?? 0) - (a.score ?? 0) || faithful(b.item) - faithful(a.item));
 
   // 6) Save as the post's drafts, best first.
   await stage(job, 'saving', 0.93);
@@ -367,6 +424,7 @@ export async function runDesignJob(job: IDesignJob): Promise<void> {
         score: r.score,
         note: r.note,
         why: r.item.option.why,
+        replication: fid.get(r.item)?.score,
         jobId: String(job._id),
         areas: editableAreas(r.item.result.report)
       }
@@ -384,7 +442,12 @@ export async function runDesignJob(job: IDesignJob): Promise<void> {
 
   await logUsage(userId, DESIGN_USAGE_LABEL, 'design/poster', { input: 0, output: 0 }, cost, Date.now() - started);
   job.draftIds = drafts.map((d) => d.id);
-  job.message = [fontNote, notes[0] || ''].filter(Boolean).join(' ').slice(0, 600) || undefined;
+  // A design that was dropped is said out loud. Quietly serving a poster built in code, with no word
+  // of the design that was made and binned, is how a fault in this engine goes unnoticed for weeks.
+  const dropNote = binned.length
+    ? `${binned.length === 1 ? 'One design was' : `${binned.length} designs were`} set aside: ${Array.from(new Set(binned)).join('; ')}.`
+    : '';
+  job.message = [dropNote, fontNote, notes[0] || ''].filter(Boolean).join(' ').slice(0, 600) || undefined;
   job.cost = cost;
 }
 

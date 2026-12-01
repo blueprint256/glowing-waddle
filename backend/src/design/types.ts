@@ -298,6 +298,8 @@ export interface MeasuredElement {
   lines?: number;
   /** Text: share of it lying on a cut-out person (0..1). */
   overPerson?: number;
+  /** Text: the design's line breaks were held but had to be let go, and the words re-wrapped. */
+  rewrapped?: boolean;
   /** Text on its own coloured shape: the shape's inner area, where contrast is judged. */
   inner?: { x: number; y: number; w: number; h: number };
   /** Photos: how much the file is enlarged on the poster (poster px per photo px, before print scale). */

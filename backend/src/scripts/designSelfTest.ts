@@ -24,7 +24,9 @@ import { callClaudeTool } from '../design/claude';
 import { copyWithoutAI, factsInBrief, voiceText } from '../design/brief';
 import { FONT_DIR, fontFormatOf, fontStack, customFontFaceCss } from '../design/fonts';
 import { buildPage } from '../design/page';
-import { COPY_TOOL, DIRECTION, RESERVED, composeDirection, copyPrompt, directionText, brandFontShare, measuredScene, posterPrompt, snapColor } from '../design/poster';
+import { COPY_TOOL, DIRECTION, RESERVED, composeDirection, copyPrompt, directionText, brandFontShare, lockBreaks, measuredScene, posterPrompt, readSlots, shareWords, snapColor } from '../design/poster';
+import { replication, replicationNote } from '../design/replication';
+import { BROKEN, brokenIssues, isBroken } from '../design/checks';
 import { FAL_MODELS, FAL_PRICES, seedreamSize } from '../services/falService';
 import { htmlSkeleton, readMeasuredText, readOverlayHtml, shapeOf, type MeasuredText } from '../design/measuredText';
 import { IMAGE_USAGE_MODEL_PATTERN, resolveImageModel } from '../lib/imageModels';
@@ -535,6 +537,53 @@ async function main() {
         centred.length === 1 && centred[0].text === 'ONE LONG LINE SHORT',
       'words inside a nested colour box are kept, and centred lines merge on their centre'
     );
+
+    // The breaks the design chose. A headline drawn as "Coffee & / Cake Morning" was composed that
+    // way: the break after "&" is a decision, and re-wrapping the words to whatever fits our box is
+    // most of what makes a rebuilt poster read as a template. So the rows the block was drawn on are
+    // kept, and our words are set onto them.
+    check(
+      JSON.stringify(t[0].rows?.map((r) => r.words)) === '[2,2]' &&
+        JSON.stringify(nested[0].rows?.map((r) => r.words)) === '[2,2]' &&
+        t[0].rows?.every((r) => r.width > 2 && r.fontSize > 2) === true,
+      `a block remembers the lines it was drawn on (${t[0].rows?.map((r) => r.words).join(' + ')} words)`
+    );
+
+    const exact = lockBreaks('Coffee & Cake Morning', [
+      { words: 2, width: 581, fontSize: 87 },
+      { words: 2, width: 342, fontSize: 84 }
+    ]);
+    // The copy was rewritten since the design was drawn: the same number of lines, the words shared
+    // out in the drawn proportions, so a short opening line stays short.
+    const shared = lockBreaks('A whole summer of mornings worth remembering', [
+      { words: 1, width: 200, fontSize: 90 },
+      { words: 3, width: 600, fontSize: 90 }
+    ]);
+    check(
+      exact?.text === 'Coffee &\nCake Morning' && exact.rows === 2 && exact.exact === true &&
+        !!shared && shared.rows === 2 && shared.exact === false &&
+        shared.text.split('\n')[0].split(' ').length < shared.text.split('\n')[1].split(' ').length &&
+        shared.text.replace(/\n/g, ' ') === 'A whole summer of mornings worth remembering' &&
+        // Nothing to lock: one drawn line, or no measurement at all.
+        lockBreaks('One line only', [{ words: 3, width: 300, fontSize: 40 }]) === null &&
+        lockBreaks('No measurement', undefined) === null &&
+        // Never more lines than words, and every line keeps at least one.
+        shareWords([4, 4, 4], 2).length === 2 && shareWords([0, 5], 4).every((v) => v >= 1) &&
+        shareWords([1, 3], 8).reduce((a, b) => a + b, 0) === 8,
+      `our words go on the lines that were drawn (\u201c${shared?.text.replace(/\n/g, ' / ')}\u201d)`
+    );
+
+    // A break can fall inside an emphasised phrase. The stars are closed and reopened per line, so
+    // the second colour survives the break instead of orphaning a star.
+    const em = lockBreaks('*A Summer Worth* Remembering', [
+      { words: 2, width: 400, fontSize: 90 },
+      { words: 2, width: 400, fontSize: 90 }
+    ]);
+    check(
+      em?.text === '*A Summer*\n*Worth* Remembering' &&
+        (em.text.match(/\*/g) || []).length % 2 === 0,
+      'an emphasised phrase broken over two lines keeps its stars paired on each line'
+    );
   }
 
   // A subhead the size of its headline is not a hierarchy. Where the reader leaves a headline's
@@ -593,6 +642,116 @@ async function main() {
       Math.abs(by('eyebrow').tracking - 0.282) < 0.001 && by('eyebrow').upper === true && by('subhead').opacity === 0.7 &&
         /letter-spacing: 0\.282em/.test(css) && /opacity: 0\.70/.test(css),
       'tracking, capitals and strength reach the poster as they were drawn'
+    );
+  }
+
+  // Where the logos go is the design's call, and it marks it. The model that composed the poster
+  // knows where a logo belongs in it; a strip along the foot decided before the poster existed does
+  // not. So it sets the word LOGO, and PARTNER 1, 2…, at the height each should have, those words
+  // are measured and erased like any other type, and what comes back is a box per logo. Words only:
+  // the erase takes off type and nothing else, so a box drawn round a marker would still be there.
+  {
+    const mt = (text: string, x: number, y: number, w: number, h: number, size: number, extra: Partial<MeasuredText> = {}): MeasuredText =>
+      ({ text, x, y, width: w, height: h, angle: 0, align: 'left', fontSize: size, lineHeight: 1.2, ...extra }) as MeasuredText;
+    const words = mt('Coffee & Cake Morning', 80, 200, 600, 200, 120, { tier: 'h1', bold: true, color: '#ffffff' });
+    const slots = readSlots(
+      [words, mt('LOGO', 80, 1100, 90, 36, 32, { tier: 'small' }), mt('PARTNER 2', 600, 1100, 150, 30, 26, { tier: 'small' }), mt('PARTNER 1', 420, 1100, 150, 30, 26, { tier: 'small' })],
+      1024,
+      1280
+    );
+    const marked = measuredScene({
+      texts: [words, mt('LOGO', 80, 330, 90, 36, 32, { tier: 'small' })],
+      imageWidth: 1024,
+      imageHeight: 1280,
+      copy: { headline: 'Coffee & Cake Morning' },
+      kit,
+      partners: 0
+    });
+    // A marker we failed to read is our failure, not a fault in the design: the band is used and the
+    // design is kept, rather than a good poster being thrown away over a word we missed.
+    const missing = measuredScene({
+      texts: [words, mt('LOGO', 80, 1100, 90, 36, 32, { tier: 'small' })],
+      imageWidth: 1024,
+      imageHeight: 1280,
+      copy: { headline: 'Coffee & Cake Morning' },
+      kit,
+      partners: 2
+    });
+    const logoOf = (sc: Scene | null) => (sc?.layers || []).find((l) => l.type === 'logo') as any;
+    const brief = posterPrompt({
+      copy: { headline: 'Coffee & Cake Morning' },
+      brandName: kit.name,
+      colors: brandColors(kit),
+      photos: 0,
+      partners: 2,
+      direction: 'x'
+    });
+    check(
+      // The markers are instructions to us, not words on the poster.
+      slots.rest.length === 1 && !!slots.logo && slots.partners.length === 2 && slots.partners[0].x < slots.partners[1].x &&
+        // The marked height is kept exactly, and the width opens out for artwork of that height.
+        Math.abs(slots.logo!.h - (36 / 1280) * 100) < 0.01 && slots.logo!.w > slots.logo!.h &&
+        // Wherever the design put it — including high on the poster, nowhere near the foot.
+        !!logoOf(marked) && logoOf(marked).box.y < 30 && /design put them/.test(marked?.improvements || '') &&
+        // And the fallback, which keeps the design rather than binning it.
+        !!missing && Math.abs(logoOf(missing).box.x - RESERVED.band.x) < 0.01 && /band along the foot/.test(missing?.improvements || '') &&
+        // The brief asks for word markers, and says why nothing may be drawn around them.
+        /Set the single word LOGO/.test(brief) && /PARTNER 1, PARTNER 2/.test(brief) && /no box, no outline/.test(brief) && /left behind/.test(brief),
+      `the design marks its own logo slots and they are used where it put them (${logoOf(marked)?.box.y.toFixed(1)}% down)`
+    );
+  }
+
+  // The gate. These checks were written when the engine chose its own layout, so every one of them
+  // was a reason to throw a poster away. That is the wrong gate for a design model that composes
+  // type and image together: type over a person is usually deliberate, a small line is usually a
+  // hierarchy, and the logo clear space is our rule. Only something broken drops an option now.
+  {
+    const iss = (level: 'error' | 'warning', code: string) => ({ level, code, message: `${code}.` });
+    check(
+      !isBroken([iss('error', 'contrast')]) && !isBroken([iss('error', 'text-over-person')]) &&
+        !isBroken([iss('error', 'clear-space')]) && !isBroken([iss('error', 'text-small')]) &&
+        !isBroken([iss('error', 'logo-small')]) && !isBroken([iss('warning', 'off-poster')]) &&
+        isBroken([iss('error', 'off-poster')]) && isBroken([iss('error', 'no-logo')]) &&
+        isBroken([iss('error', 'logo-cut')]) && isBroken([iss('error', 'sponsors-missing')]) &&
+        isBroken([iss('error', 'text-overflow')]) && isBroken([iss('error', 'consent')]) &&
+        brokenIssues([iss('error', 'contrast'), iss('error', 'off-poster')]).length === 1 &&
+        BROKEN.size > 8,
+      'only something broken drops a design — middling contrast, type over a person and our own clear space do not'
+    );
+  }
+
+  // Replication: how faithfully the engine reproduced the design it measured. This is the measure
+  // that matters, because replication is the whole job — when a poster comes out worse than the
+  // design it came from, the fault is here. It scores, and never gates.
+  {
+    const W = 1024;
+    const H = 1280;
+    const el = (field: string, x: number, y: number, w: number, h: number, fontSize: number, extra: any = {}) =>
+      ({ key: field, kind: 'text' as const, field, box: { x, y, w, h }, fontSize, lines: 1, ...extra });
+    const report = (es: any[]) => ({ format: 'portrait' as FormatId, width: W, height: H, elements: es, issues: [], ms: 0 });
+    const sc: Scene = {
+      version: 2,
+      aspect: W / H,
+      backdrop: { kind: 'art' },
+      layers: [{ type: 'text', id: 't1', role: 'headline', box: { x: 8, y: 20, w: 80, h: 18 }, align: 'left', color: 'auto', size: 11.7, breaks: 2 }],
+      copy: { headline: 'Coffee & Cake Morning' },
+      improvements: ''
+    };
+    const asDrawn = replication(sc, report([el('headline', 0.08 * W, 0.2 * H, 0.8 * W, 0.18 * H, 0.117 * W)]));
+    const rewrapped = replication(sc, report([el('headline', 0.08 * W, 0.2 * H, 0.8 * W, 0.18 * H, 0.117 * W, { rewrapped: true })]));
+    const shrunk = replication(sc, report([el('headline', 0.08 * W, 0.2 * H, 0.8 * W, 0.18 * H, 0.117 * W * 0.6)]));
+    const moved = replication(sc, report([el('headline', 0.08 * W + 0.1 * W, 0.2 * H, 0.8 * W, 0.18 * H, 0.117 * W)]));
+    const bigger = replication(sc, report([el('headline', 0.08 * W, 0.2 * H, 0.8 * W, 0.18 * H, 0.117 * W * 1.2)]));
+    check(
+      asDrawn.score === 100 && !asDrawn.faults.length &&
+        rewrapped.faults[0]?.kind === 'wrapped' && rewrapped.score === 0 &&
+        shrunk.faults[0]?.kind === 'sized' && shrunk.score < 70 && shrunk.score > 20 &&
+        moved.faults[0]?.kind === 'placed' && moved.score < 60 &&
+        // Set larger than it was drawn is not a fault: the measured size is a ceiling, not a target.
+        bigger.score === 100 &&
+        replication({ ...sc, layers: [] }, report([])).blocks === 0 &&
+        replicationNote(replication({ ...sc, layers: [] }, report([]))) === 'nothing to compare',
+      `replication scores what we built against what was drawn (as drawn ${asDrawn.score}, re-wrapped ${rewrapped.score}, set small ${shrunk.score}, moved ${moved.score})`
     );
   }
 

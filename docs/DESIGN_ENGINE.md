@@ -39,7 +39,7 @@ scene comes from a measurement or from the brief.
 | backdrop | the designed poster with its words taken out — its photography, colour fields and graphic shapes in one picture — or a plain colour or gradient drawn in code |
 | shape | colour blocks, bands, circles, pills, slanted panels and arches, drawn in code |
 | text | the real words (eyebrow, headline, subhead, details, button, badge, contact), set in the brand's fonts at the size and place they were measured at; a phrase marked with *stars* takes a second brand colour |
-| logo, partners | the real logo files (with their versions and clear space) and one strip of partner logos, in the band the image model was told to leave clear |
+| logo, partners | the real logo files (with their versions and clear space) and one strip of partner logos, in the slots the image model marked for them — or, when a marker can't be read, in the band along the foot |
 | photo | a real photo's own pixels in a frame, used by the plain poster built in code when there are no AI keys |
 
 Once per run, then once per option (`services/designPoster.ts`, `design/poster.ts`):
@@ -51,10 +51,21 @@ Once per run, then once per option (`services/designPoster.ts`, `design/poster.t
 1. **The design.** **Seedream 5.5** on fal.ai designs the poster *around those exact words*, at
    1024×1280 (4:5), with the real photographs as references — up to two, because references are
    charged for one by one and compete with each other — and the brand palette in the prompt. It is
-   told to leave the foot of the poster calm and to **draw no logo of any kind**: a logo is a
-   trademark, and a model's version of one is always close and wrong. Because the type is part of
-   the composition rather than laid on afterwards, its posters read as designed; and because a fresh
-   direction goes in with every option, no two are alike.
+   told to **draw no logo of any kind**: a logo is a trademark, and a model's version of one is
+   always close and wrong. Because the type is part of the composition rather than laid on
+   afterwards, its posters read as designed; and because a fresh direction goes in with every
+   option, no two are alike.
+
+   **It marks where the logos go.** The model that composed the poster knows where a logo belongs in
+   it; a strip along the foot, decided before the poster existed, does not. So it is told how many
+   logos there are — the organisation's own, and each partner — and asked to set the single word
+   `LOGO`, and `PARTNER 1`, `PARTNER 2` and so on, at the place and the **height** each logo should
+   have. Those are words, so step 2 measures and erases them like any other type, and what comes back
+   is a box per logo in the design's own composition. **Words only, and nothing drawn around them**:
+   the erase takes off type and nothing else, so an outline or a plate drawn round a marker would
+   still be sitting on the poster behind the real artwork. A marker's height is kept exactly; its
+   width is ours to open out for artwork of that height, and it is pulled back wherever it would run
+   into the words.
 2. **The measurement.** **Ideogram 3.0 Layerize Text** on fal.ai hands back the poster with its
    words removed, plus every line of type as data: where it sits, how big, what colour, which role,
    its alignment and line spacing. The brand's own font files go in as candidates for the match
@@ -75,27 +86,61 @@ Once per run, then once per option (`services/designPoster.ts`, `design/poster.t
    The containers stand in only when there is no overlay. When neither can be read, the answer's
    **shape** and the overlay's **style** — field names, tags and CSS, never a poster's words — are
    written to the usage log, so a route that changes can be read and fixed rather than guessed at.
-3. **The scene, in code.** The text-free picture becomes the backdrop. Each piece of copy is matched
-   to its measurement: the largest line is the headline, what sits above it the eyebrow, the largest
-   line below it the supporting line, short factual lines the details, a short line low down the
-   button. Each measured colour **snaps to the nearest brand colour**, which turns the model's
-   approximation into the brand's exact value. Each box is given a little headroom and the renderer
-   sets the words at the measured size, coming down from it only where the brand's own typeface needs
-   the room. The reserved band gets the real logo files, and the partner strip beside them.
+3. **The scene, in code.** The text-free picture becomes the backdrop. The logo markers come out of
+   the pool first — they are instructions to us, not words on the poster — and the rest of the copy
+   is matched to its measurement: the largest line is the headline, what sits above it the eyebrow,
+   the largest line below it the supporting line, short factual lines the details, a short line low
+   down the button. Each measured colour **snaps to the nearest brand colour**, which turns the
+   model's approximation into the brand's exact value. Each box is given a little headroom and the
+   renderer sets the words at the measured size, coming down from it only where the brand's own
+   typeface needs the room.
+
+   **The line breaks are kept.** A poster's line breaks are composition, not fitting: a headline
+   drawn as "A SUMMER / WORTH REMEMBERING" was composed that way, and the break after "summer" gives
+   the first line its weight and the second its fall. Re-wrapping those words to whatever happens to
+   fit our box throws that decision away, and it is most of what made a rebuilt poster read as a
+   template even when every other measurement was honoured. So each block remembers the lines it was
+   drawn on, and our words go onto them (`design/poster.ts` › `lockBreaks`): where our words and
+   the drawn words are the same count — the usual case, since the design was drawn around these
+   very words — the break lands word for word; where they differ, the words are shared across the
+   same number of lines in the same proportions, so a short opening line stays short. A break can
+   fall inside an emphasised *phrase*: the stars are closed and reopened per line. The renderer then
+   **holds** those lines (`white-space: pre`) and brings the size down to suit, rather than moving
+   the break to suit the size. Only if the smallest size still can't hold them does it let the hold
+   go for that one block and wrap — and it reports that it did, because that is the one thing in the
+   type that stops being a replica of what was designed.
 4. **Draw, check, repair.** The scene is drawn in a sealed Chromium; every check runs; what fails is
-   repaired the way a designer would (auto colour, then a panel; a smaller partner strip; a wider or
-   taller box; boxes that give way to each other; words out of the logo's clear space; a bigger
-   logo), twice at most, then shorter words.
-5. **Review.** With more than one clean option, Claude ranks them by looking at them.
+   repaired the way a designer would (auto colour, then shading the artwork under the words; a
+   smaller partner strip; a wider or taller box; boxes that give way to each other; words out of the
+   logo's clear space; a bigger logo), twice at most, then shorter words.
+5. **Replication, then review.** Before anyone looks at the poster it is compared with the design it
+   came from (`design/replication.ts`): for every block, what was drawn against what the renderer
+   produced — the breaks held, the size kept, the place landed on — scored 0–100. This is the
+   measure that matters, because **replication is the whole job**. It costs nothing, needs no model
+   to look at the picture, and **never gates**: it orders the options, and it is recorded for every
+   poster, kept or dropped ("Design · replication" in the usage log), so a fault in this engine can
+   be found without paying for another run to find it. Then, with more than one option, Claude ranks
+   them by looking at them.
 
 An option whose design or measurement fails is **dropped**, with the picture kept in the AI usage log
 so the run can be read. It is never given a guessed layout: guessing one is what the engine before
-this was doing, and it was what made good designs worse.
+this was doing, and it was what made good designs worse. When a design **is** dropped, the person is
+told so on the post — quietly handing over a poster built in code, with no word of the design that
+was made and binned, is how a fault here goes unnoticed for weeks.
+
+**One design a run.** Seedream is asked once and Ideogram measures once (`DESIGN_OPTIONS` in
+`services/designPipeline.ts`), deliberately, while the engine is being ironed out: a defect shows up
+as itself instead of being hidden by a sibling option that happened to survive, and a run costs about
+a third of what three cost. Raise it once replication is reliable.
 
 **Matching is not forcing.** Ideogram matches the lettering it sees against the candidate fonts; it
 does not promise to choose yours. So the share of lines that kept a brand face is recorded on every
 poster ("Design · brand type match" in the usage log), and if most lines lost the match the person is
-told rather than left wondering why the type looks unfamiliar.
+told rather than left wondering why the type looks unfamiliar. That share is measured against **every**
+measured line, not only the ones that named a slot: counting only the latter made the number unable to
+fail, since a file is sent for all four slots, so every line that named one had named ours and the
+answer was always 100%. A line the route set in a face of its own names no slot, and that is exactly
+the case the number exists to catch.
 
 **No cut-outs.** Seedream draws the photography itself and decides what it does in the design — knock
 the background out, cut two people out of three, let someone overlap an edge — and it does that better
@@ -110,13 +155,28 @@ real photographs placed in frames.
 
 **Cost per option**: the design about 3 US cents plus 1.2 cents for each reference, the type
 measurement 9 cents, and the words about a tenth of a cent for the whole run. **About 13–15 cents an
-option.**
+option**, and with one design a run, that is the cost of a run.
 
 ## The checks (every option, before anyone sees it)
 
 Words: overflow, minimum sizes, contrast (WCAG, against what's actually behind them), overlap,
 covered by something. Logos: minimum size, clear space, cut off, partners outweighing the brand's own
-logo, missing partners. Errors stop an option; warnings lower its score.
+logo, missing partners.
+
+**Only something broken stops a design** (`design/checks.ts` › `BROKEN`). These checks were written
+when the engine chose its own layout, so every one of them was once a reason to throw a poster away.
+That is the wrong gate now. The layout comes from a model that composes type and image together, and
+most of what these checks object to is that model's judgement rather than a fault: type that sits over
+a person is usually deliberate, a line set small is usually a hierarchy, and the logo's clear space is
+**our** rule, not a defect in the design. Binning those posters threw away good work and left plain
+layouts built in code being served in their place — which is to say, the design was being failed for
+our own shortcomings.
+
+So an option is dropped only for something a person would call broken on sight: words off the poster
+or spilling their space, words or a logo covered, a logo or a partner missing or cut, a photo of
+people with no consent recorded. Everything else is **scored, not gated** — it is repaired where it
+can be, it costs the poster its place in the ranking, and the poster still reaches the person, because
+a poster with middling contrast beats no poster at all.
 
 Overflow is the check that matters most now, and it is why the renderer's type fitter is load-bearing:
 the measured box was tight to the typeface the image model drew, and the brand's own face has its own

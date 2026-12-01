@@ -178,7 +178,11 @@ export default function PosterEditor({ taskId, posterRef, design, focus, onDraft
   const setField = (f: PosterField, v: string) => setWords((w) => ({ ...w, fields: { ...w.fields, [f]: v } }));
   const setDetail = (i: number, patch: Partial<{ kind: DetailKind; text: string }>) => setWords((w) => ({ ...w, details: w.details.map((d, j) => (j === i ? { ...d, ...patch } : d)) }));
   const scale = doc.tweaks?.headlineScale || 1;
-  const warnings = (design.issues || []).filter((i) => i.level === 'warning');
+  // Everything the checks still had to say about this poster. Only something broken keeps a design
+  // off the poster now, so anything recorded here is a poster that was kept and is worth a look —
+  // middling contrast, type sitting over a person, a line set small. Filtering to warnings alone
+  // would hide exactly the ones that used to be hidden by being thrown away.
+  const warnings = design.issues || [];
 
   return (
     <Box sx={{ mt: 1.5, p: 1.75, borderRadius: 'var(--r-card)', border: '1px solid var(--border)', bgcolor: 'var(--bg-raised)', display: 'flex', flexDirection: 'column', gap: 2 }}>

@@ -40,6 +40,22 @@ export interface MeasuredText {
   /** Set at less than full strength. */
   opacity?: number;
   fontAlternatives?: string[];
+  /**
+   * The lines this block was actually drawn on, in order, top to bottom.
+   *
+   * A block is one thing to set, but it was drawn on a particular number of lines, broken at
+   * particular words, and that is a design decision rather than an accident of fitting: a headline
+   * where "summer" ends the first line was composed that way. The engine sets its own words onto
+   * these rows (design/poster.ts › lockBreaks), so the break stays where it was drawn.
+   */
+  rows?: MeasuredRow[];
+}
+
+/** One drawn line of a block: how many words were on it, and how wide it ran. */
+export interface MeasuredRow {
+  words: number;
+  width: number;
+  fontSize: number;
 }
 
 const num = (...v: unknown[]): number | undefined => {
@@ -354,6 +370,8 @@ function sameBlock(a: Line, b: Line): boolean {
   );
 }
 
+const wordsIn = (text: string): number => (text.trim() ? text.trim().split(/\s+/).length : 0);
+
 function joinBlock(group: Line[]): MeasuredText {
   const x = Math.min(...group.map((g) => g.x));
   const y = Math.min(...group.map((g) => g.y));
@@ -361,6 +379,8 @@ function joinBlock(group: Line[]): MeasuredText {
   return {
     ...first,
     text: group.map((g) => g.text).filter(Boolean).join(' '),
+    // Where the block broke, kept rather than flattened into one run of words.
+    rows: group.map((g) => ({ words: wordsIn(g.text), width: g.width, fontSize: g.fontSize })),
     x,
     y,
     width: Math.max(...group.map((g) => g.x + g.width)) - x,
@@ -387,7 +407,15 @@ export function readOverlayHtml(html: unknown, imgW: number, imgH: number): Meas
   }
   return blocks
     .map(joinBlock)
-    .map((m) => ({ ...m, x: m.x * sx, y: m.y * sy, width: m.width * sx, height: m.height * sy, fontSize: m.fontSize * sx }))
+    .map((m) => ({
+      ...m,
+      x: m.x * sx,
+      y: m.y * sy,
+      width: m.width * sx,
+      height: m.height * sy,
+      fontSize: m.fontSize * sx,
+      rows: m.rows?.map((r) => ({ ...r, width: r.width * sx, fontSize: r.fontSize * sx }))
+    }))
     .filter((m) => m.width > 2 && m.height > 2 && !!m.text)
     .sort((a, b) => b.fontSize - a.fontSize);
 }

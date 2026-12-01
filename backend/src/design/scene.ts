@@ -100,6 +100,12 @@ export interface TextLayer {
   angle?: number;
   /** Letter spacing as a share of the font size, as measured. */
   tracking?: number;
+  /**
+   * How many lines the design drew this block on, when the words carry its breaks (design/poster.ts
+   * › lockBreaks). The renderer then keeps those breaks and brings the size down to suit, instead
+   * of re-wrapping the words to whatever fits.
+   */
+  breaks?: number;
   /** Set at less than full strength, as measured. */
   opacity?: number;
 }
@@ -479,7 +485,10 @@ export function sceneTemplate(scene: Scene, id: string, format: FormatId, photos
       // tight, and throwing the spacing away is half of what makes a rebuilt poster look flat.
       const track = layer.tracking !== undefined ? `letter-spacing: ${layer.tracking.toFixed(3)}em;` : layer.upper ? 'letter-spacing: 0.04em;' : '';
       const fade = layer.opacity !== undefined && layer.opacity < 1 ? `opacity: ${layer.opacity.toFixed(2)};` : '';
-      css.push(`.${c} { ${boxCss(b)} align-items: ${align}; text-align: ${layer.align}; ${pad} ${panel} ${radius} ${tone} ${font} ${weight} ${turn} ${track} ${fade} ${layer.upper ? 'text-transform: uppercase;' : ''} }`);
+      // Words that carry the design's own breaks are not re-wrapped: the line holds, and the fit
+      // brings the size down until it fits, which is the one thing allowed to change.
+      const hold = layer.breaks ? 'white-space: pre;' : '';
+      css.push(`.${c} { ${boxCss(b)} align-items: ${align}; text-align: ${layer.align}; ${pad} ${panel} ${radius} ${tone} ${font} ${weight} ${turn} ${track} ${fade} ${hold} ${layer.upper ? 'text-transform: uppercase;' : ''} }`);
       // A phrase the words mark with *stars*: the design's second colour, never italic.
       if (layer.emphasis) css.push(`.${c} em { font-style: normal; color: ${colorVar(layer.emphasis)}; }`);
       const toneAttr = layer.color === 'auto' ? ` data-tone="auto" data-key="${layer.role}"` : '';
@@ -492,7 +501,7 @@ export function sceneTemplate(scene: Scene, id: string, format: FormatId, photos
         const max = layer.size ? Math.max(tr.min * 0.8, Math.min(26, layer.size)) : tr.max;
         const min = layer.size ? Math.min(tr.min, max * 0.55) : tr.min;
         const lh = layer.lineHeight && layer.lineHeight > 0.7 && layer.lineHeight < 3 ? layer.lineHeight : layer.role === 'headline' ? 1.02 : 1.25;
-        parts.push(`<div class="sc-r ${c}" data-fit-box${personOk}><${tr.tag} data-field="${tr.field}" data-fit data-min="${min.toFixed(2)}" data-max="${max.toFixed(2)}" data-lines="${layer.lines || 2}" data-fit-order="${tr.order}"${toneAttr} style="line-height:${lh}"></${tr.tag}></div>`);
+        parts.push(`<div class="sc-r ${c}" data-fit-box${personOk}><${tr.tag} data-field="${tr.field}" data-fit data-min="${min.toFixed(2)}" data-max="${max.toFixed(2)}" data-lines="${layer.breaks || layer.lines || 2}" data-fit-order="${tr.order}"${toneAttr} style="line-height:${lh}"></${tr.tag}></div>`);
       } else if (layer.role === 'details') {
         parts.push(`<div class="sc-r ${c}"${toneAttr} data-details><template><div class="d-detail sc-detail"><span data-detail-icon></span><span data-detail-text></span></div></template></div>`);
         // As large as reads well: one line per detail, or two when the box is tall enough and that

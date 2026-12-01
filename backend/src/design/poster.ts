@@ -1,4 +1,4 @@
-import type { MeasuredText } from './measuredText';
+import type { MeasuredRow, MeasuredText } from './measuredText';
 import type { Box, ColorRole, Scene, SceneLayer, TextLayer } from './scene';
 import { brandColors } from './scene';
 import type { BrandKit, DesignText } from './types';
@@ -233,9 +233,12 @@ export function posterPrompt(a: PosterAsk): string {
     'THE PHOTOGRAPHY',
     `  ${photo}`,
     '',
-    'WHAT TO LEAVE ROOM FOR',
-    `  The real logo${a.partners ? ` and a row of ${a.partners} partner logos are` : ' is'} placed on top afterwards, along the foot of the poster. Compose so that band settles: the background, a colour field or a shape may run through it, but keep it free of words and of fine detail so a logo dropped there reads cleanly.`,
-    '  Draw no logo, emblem, wordmark, badge, seal, monogram or placeholder box for one, anywhere. No watermark, no signature, no mock-up frame, no border around the poster, no other organisation’s branding.',
+    'WHERE THE LOGOS GO — you decide, and you mark it',
+    `  ${a.partners ? `There are ${1 + a.partners} logos to place: the organisation's own, and ${a.partners} partner logo${a.partners === 1 ? '' : 's'}.` : "There is one logo to place: the organisation's own."} The real files are dropped in afterwards, so do not draw them — but you are the one composing this poster, so you choose where they sit and how large they are, and you tell us where by setting a word there:`,
+    `  Set the single word LOGO where the organisation's own logo belongs, at the height you want that logo to be.${a.partners ? ` Then set ${a.partners === 1 ? 'the words PARTNER 1' : Array.from({ length: a.partners }, (_, i) => `PARTNER ${i + 1}`).join(', ')} where the partner logo${a.partners === 1 ? '' : 's'} belong${a.partners === 1 ? 's' : ''}, each at the height you want it, in a row or however your composition wants them.` : ''}`,
+    '  Those words are a marker and nothing else, so set them as plain, unstyled type. Draw no box, no outline, no rule, no frame and no circle around them, and no shape underneath them — the words themselves will be removed and the real artwork put in their place, and anything drawn around them would be left behind on the poster.',
+    '  Keep each marker clear of the headline and of fine detail, give it room to breathe, and leave the area behind it calm enough that a logo dropped there reads cleanly.',
+    '  Draw no logo, emblem, wordmark, badge, seal or monogram of any kind, anywhere. No watermark, no signature, no mock-up frame, no border around the poster, no other organisation’s branding.',
     '',
     'THE STANDARD',
     '  This will be set beside work from a professional studio and has to hold its own. One strong idea, carried all the way through. Real tension between the elements — scale against scale, dense against empty. Margins and spacing that look decided rather than defaulted.',
@@ -323,11 +326,12 @@ const DETAIL_RE = /\d|\b(mon|tue|wed|thu|fri|sat|sun|jan|feb|mar|apr|may|jun|jul
  * are the details, and a short line near the foot is the button. Nothing here invents a position —
  * it only decides which measurement each piece of our copy belongs in.
  */
-export function assignRoles(texts: MeasuredText[], want: Want, imgW: number, imgH: number): Placed[] {
-  const band = RESERVED.band;
+export function assignRoles(texts: MeasuredText[], want: Want, imgW: number, imgH: number, reserve: Box | null = RESERVED.band): Placed[] {
   const pool = texts
-    // Anything the model put in the reserved band is dropped: that strip belongs to the real logos.
-    .filter((m) => centreY(m, imgH) * 100 < band.y - 1)
+    // Words inside a reserved strip are dropped: that area belongs to the real logo files. There is
+    // only a reserved strip when the design didn't mark its own logo slots — where it did, the
+    // logos sit where it put them and a line of type low on the poster is simply type.
+    .filter((m) => !reserve || centreY(m, imgH) * 100 < reserve.y - 1)
     .sort((a, b) => b.fontSize - a.fontSize);
   const head = pool.shift();
   if (!head) return [];
@@ -388,6 +392,179 @@ export function assignRoles(texts: MeasuredText[], want: Want, imgW: number, img
 /** Which of the kit's three faces a line should be set in, from the part it plays. */
 const faceFor = (role: TextLayer['role']): TextLayer['font'] => (role === 'headline' || role === 'badge' ? 'display' : role === 'eyebrow' || role === 'cta' ? 'display' : 'text');
 
+// ------------------------------------------------------------------- the slots the design marked
+
+/**
+ * The logo slots, as the design marked them.
+ *
+ * The design model composes the whole poster, so it is the one that knows where a logo belongs in
+ * what it has just built — which is a better answer than a strip along the foot that we decided on
+ * before seeing the design. So it is asked to set the word LOGO, and PARTNER 1, PARTNER 2 and so on,
+ * at the place and the height each logo should have. Those words are type like any other, so the
+ * layerize route takes them off the picture and measures them, and what comes back is a box per
+ * logo in the design's own composition.
+ *
+ * Words only, and no shape around them: the erase removes type and nothing else, so an outline or a
+ * plate drawn around a marker would still be on the poster behind the real artwork.
+ *
+ * When a marker is missing, or the partners don't all turn up, the reserved band is used instead.
+ * A marker we failed to read is our failure, and it is not a reason to throw away the design.
+ */
+const SLOT_LOGO = /^\s*(?:the\s+)?logo\s*$/i;
+const SLOT_PARTNER = /^\s*partner\s*0*(\d+)?\s*$/i;
+
+export interface Slots {
+  logo: Box | null;
+  partners: Box[];
+  /** Everything that was not a marker: the poster's actual words. */
+  rest: MeasuredText[];
+}
+
+/** A logo needs height and a side to sit on; the marker gives both. Width is room to fit into. */
+function slotBox(m: MeasuredText, imgW: number, imgH: number): Box {
+  // The raw measurement, not the padded one a line of words gets: that padding exists because the
+  // brand's own typeface has its own widths, and a logo file has no typeface to go wrong. The height
+  // the marker was set at is the height the design asked the logo to be, so it is kept exactly.
+  const b = { x: (m.x / imgW) * 100, y: (m.y / imgH) * 100, w: (m.width / imgW) * 100, h: (m.height / imgH) * 100 };
+  // The marker is one short word, so its own width says nothing about how wide the artwork is. The
+  // box is opened out to the side the marker was set from, as wide as a wordmark of that height
+  // could need, and the renderer fits the real file inside it without distorting it.
+  const wide = Math.min(92, Math.max(b.w, b.h * 4));
+  const x = m.align === 'center' ? b.x + b.w / 2 - wide / 2 : m.align === 'right' ? b.x + b.w - wide : b.x;
+  return { x: Math.max(4, Math.min(96 - wide, x)), y: b.y, w: wide, h: b.h };
+}
+
+export function readSlots(texts: MeasuredText[], imgW: number, imgH: number): Slots {
+  const rest: MeasuredText[] = [];
+  let logo: MeasuredText | null = null;
+  const partners: { at: number; m: MeasuredText }[] = [];
+  for (const m of texts) {
+    const p = m.text.match(SLOT_PARTNER);
+    if (p) {
+      partners.push({ at: Number(p[1] || partners.length + 1), m });
+      continue;
+    }
+    if (SLOT_LOGO.test(m.text)) {
+      // More than one marker for the one logo: the largest is the one that was composed for.
+      if (!logo || m.fontSize > logo.fontSize) logo = m;
+      continue;
+    }
+    rest.push(m);
+  }
+  return {
+    logo: logo ? slotBox(logo, imgW, imgH) : null,
+    partners: partners.sort((a, b) => a.at - b.at).map((p) => slotBox(p.m, imgW, imgH)),
+    rest
+  };
+}
+
+// ------------------------------------------------------------------- the breaks the design chose
+
+/**
+ * Our words, set onto the lines the design drew them on.
+ *
+ * A poster's line breaks are composition, not fitting. When a headline was drawn as "A SUMMER /
+ * WORTH REMEMBERING", the break after "summer" is a decision — it gives the first line its weight
+ * and the second its fall. Re-wrapping those words to whatever happens to fit our box throws that
+ * decision away and is most of what makes a rebuilt poster read as a template, even when every
+ * other measurement is honoured.
+ *
+ * So the words go on the lines they were drawn on, and the size comes down to suit, rather than the
+ * break moving to suit the size. Where our words and the drawn words are the same count — the usual
+ * case, because the design was drawn around these very words — the break lands word for word. Where
+ * they differ (the copy was rewritten since, or the measurement read a line short), the words are
+ * shared out across the same number of lines in the same proportions, so a short opening line stays
+ * short and a long one stays long.
+ */
+export interface LockedBreaks {
+  /** The words with a newline at each drawn break; the runtime sets a break and never re-wraps. */
+  text: string;
+  /** How many lines it is set on. */
+  rows: number;
+  /** The drawn pattern was matched word for word, rather than shared out in proportion. */
+  exact: boolean;
+}
+
+interface Word {
+  text: string;
+  /** The word fell inside a *starred* phrase — the headline's second colour. */
+  em: boolean;
+}
+
+/**
+ * The words of a line of copy, each carrying whether it was emphasised. Stars are read here and
+ * written back per line, so a break can fall inside an emphasised phrase without orphaning a star.
+ */
+function words(text: string): Word[] {
+  const out: Word[] = [];
+  // Odd pieces of the split are what sat between stars.
+  text.split(/\*([^*]+)\*/).forEach((piece, i) => {
+    const em = i % 2 === 1;
+    for (const w of piece.trim().split(/\s+/)) if (w) out.push({ text: w.replace(/\*/g, ''), em });
+  });
+  return out;
+}
+
+/** One line written back out, with its emphasised runs starred again. */
+function lineText(ws: Word[]): string {
+  let out = '';
+  for (let i = 0; i < ws.length; i++) {
+    const w = ws[i];
+    const opens = w.em && !ws[i - 1]?.em;
+    const closes = w.em && !ws[i + 1]?.em;
+    out += `${i ? ' ' : ''}${opens ? '*' : ''}${w.text}${closes ? '*' : ''}`;
+  }
+  return out;
+}
+
+/**
+ * How many of our words go on each drawn line, in the drawn proportions. Every line keeps at least
+ * one word, and there are never more lines than words.
+ */
+export function shareWords(pattern: number[], total: number): number[] {
+  const rows = Math.max(1, Math.min(pattern.length, total));
+  const p = pattern.slice(0, rows).map((v) => Math.max(0, v));
+  const sum = p.reduce((t, v) => t + v, 0);
+  const raw = p.map((v) => (sum > 0 ? (v / sum) * total : total / rows));
+  const out = raw.map((v) => Math.max(1, Math.floor(v)));
+  let left = total - out.reduce((t, v) => t + v, 0);
+  // The remainder goes to the lines that lost the most to rounding; an over-allocation (a line that
+  // was drawn with no words of its own still keeps one) comes back off the longest lines.
+  const byFraction = raw.map((v, i) => ({ i, frac: v - Math.floor(v) })).sort((a, b) => b.frac - a.frac);
+  for (let k = 0; left > 0; k = (k + 1) % byFraction.length) {
+    out[byFraction[k].i] += 1;
+    left -= 1;
+  }
+  while (left < 0) {
+    let big = 0;
+    for (let i = 1; i < out.length; i++) if (out[i] > out[big]) big = i;
+    if (out[big] <= 1) break;
+    out[big] -= 1;
+    left += 1;
+  }
+  return out;
+}
+
+/** Our words on the drawn lines. Null when there is nothing to lock: no measurement, or one line. */
+export function lockBreaks(text: string | undefined, rows?: MeasuredRow[]): LockedBreaks | null {
+  const ws = words(text || '');
+  if (!ws.length || !rows || rows.length < 2) return null;
+  const pattern = rows.map((r) => r.words);
+  const drawn = pattern.reduce((t, v) => t + v, 0);
+  const take = drawn === ws.length ? pattern.slice() : shareWords(pattern, ws.length);
+  const lines: string[] = [];
+  let at = 0;
+  for (const n of take) {
+    if (at >= ws.length) break;
+    lines.push(lineText(ws.slice(at, at + n)));
+    at += n;
+  }
+  // Anything left over (a pattern that came back short) joins the last line rather than vanishing.
+  if (at < ws.length && lines.length) lines[lines.length - 1] += ` ${lineText(ws.slice(at))}`;
+  if (lines.length < 2) return null;
+  return { text: lines.join('\n'), rows: lines.length, exact: drawn === ws.length };
+}
+
 export interface MeasuredSceneAsk {
   texts: MeasuredText[];
   imageWidth: number;
@@ -417,13 +594,22 @@ export function measuredScene(a: MeasuredSceneAsk): Scene | null {
     contact: !!(copy.social || copy.web),
     ...a.want
   };
-  const placed = assignRoles(a.texts, want, a.imageWidth, a.imageHeight);
+  // The markers the design set for the logos come out of the pool first: they are instructions to
+  // us, not words on the poster, and a "LOGO" left in the pool would be set as an eyebrow.
+  const slots = readSlots(a.texts, a.imageWidth, a.imageHeight);
+  const marked = !!slots.logo && slots.partners.length >= a.partners;
+  const placed = assignRoles(slots.rest, want, a.imageWidth, a.imageHeight, marked ? null : RESERVED.band);
   if (!placed.some((p) => p.role === 'headline')) return null;
 
   const short = Math.min(a.imageWidth, a.imageHeight);
   const emphasis = /\*[^*]+\*/.test(copy.headline || '');
   const layers: SceneLayer[] = [];
+  // The words are set onto the lines the design drew them on, so the copy that goes to the renderer
+  // carries the drawn breaks. The input is left as it was: the poster's own words are one thing, how
+  // this design broke them is another.
+  const set: DesignText = { ...copy };
   let n = 0;
+  let shared = 0;
   for (const p of placed) {
     const role = p.role;
     const layer: TextLayer = {
@@ -450,6 +636,17 @@ export function measuredScene(a: MeasuredSceneAsk): Scene | null {
       tracking: p.m.tracking,
       opacity: p.m.opacity
     };
+    // The drawn breaks, for the roles that are one run of words. Details are already a line apiece
+    // and the contact line is ours to place, so neither has a break to keep.
+    if (role === 'headline' || role === 'subhead' || role === 'eyebrow' || role === 'cta') {
+      const locked = lockBreaks(copy[role], p.m.rows);
+      if (locked) {
+        set[role] = locked.text;
+        layer.breaks = locked.rows;
+        layer.lines = locked.rows;
+        if (!locked.exact) shared += 1;
+      }
+    }
     if (p.m.angle && Math.abs(p.m.angle) > 1.5) layer.angle = Math.max(-30, Math.min(30, p.m.angle));
     if (role === 'headline' && emphasis) layer.emphasis = layer.color === 'accent' ? 'paper' : 'accent';
     // No panel is drawn behind a button. The shape the model drew it on is part of the picture the
@@ -457,36 +654,69 @@ export function measuredScene(a: MeasuredSceneAsk): Scene | null {
     layers.push(layer);
   }
 
-  // The reserved band: the real logo, and the partner strip beside it when there are partners.
+  // Where the logos go. The design's own markers are used when they are all there, because the model
+  // that composed the poster is better placed to say where a logo belongs in it than a rule of ours
+  // written before the poster existed. When a marker is missing — which is our failure to read it,
+  // not a fault in the design — the reserved band along the foot is used, and the design is kept.
   const band = RESERVED.band;
-  // A block may be measured above the band and still reach down into it. The logo also keeps clear
+  const logoBox = marked
+    ? slots.logo!
+    : { x: band.x, y: band.y, w: a.partners ? band.w * RESERVED.logoShare : Math.min(band.w, 38), h: band.h * 0.8 };
+  const partnerBox = marked && a.partners
+    ? mergeBox(slots.partners.slice(0, a.partners))
+    : a.partners
+      ? { x: band.x + logoBox.w + 3, y: band.y, w: band.w - logoBox.w - 3, h: band.h * 0.8 }
+      : null;
+
+  // A block of words may be measured above a logo and still reach down into it. The logo keeps clear
   // space around itself — a quarter of its own height — and words inside that fail the checks just
   // as surely as words on top of it, so they stop short of the clear space, not of the logo.
-  const clear = band.h * RESERVED.clearSpace;
   for (const l of layers) {
     if (l.type !== 'text') continue;
-    const over = l.box.y + l.box.h - (band.y - clear);
-    if (over > 0) l.box.h = Math.max(2, l.box.h - over);
+    for (const box of [logoBox, partnerBox].filter(Boolean) as Box[]) {
+      const clear = box.h * RESERVED.clearSpace;
+      // Only where the words actually sit over the slot, side to side: a logo in one corner is no
+      // reason to cut a line short on the other side of the poster.
+      const sideBySide = l.box.x < box.x + box.w && l.box.x + l.box.w > box.x;
+      if (!sideBySide) continue;
+      const over = l.box.y + l.box.h - (box.y - clear);
+      if (over > 0 && l.box.y < box.y) l.box.h = Math.max(2, l.box.h - over);
+    }
   }
-  const logoW = a.partners ? band.w * RESERVED.logoShare : Math.min(band.w, 38);
-  layers.push({ type: 'logo', id: 'logo', box: { x: band.x, y: band.y, w: logoW, h: band.h * 0.8 }, align: 'left' });
-  if (a.partners) {
-    const gap = 3;
-    layers.push({
-      type: 'partners',
-      id: 'partners',
-      box: { x: band.x + logoW + gap, y: band.y, w: band.w - logoW - gap, h: band.h * 0.8 },
-      align: 'right'
-    });
+  // A slot's height is the design's; its width is ours, opened out because one short marker word
+  // says nothing about how wide a wordmark runs. So the width is pulled back wherever it would run
+  // into the words — the design kept its marker clear of them, and our guess at a width must not
+  // undo that.
+  const textBoxes = layers.filter((l): l is TextLayer => l.type === 'text').map((l) => l.box);
+  for (const box of [logoBox, partnerBox].filter(Boolean) as Box[]) {
+    if (!marked) continue;
+    for (const t of textBoxes) {
+      // Only words on the same rows as the slot can be run into.
+      if (!(t.y < box.y + box.h && t.y + t.h > box.y)) continue;
+      // Pull back from whichever side the words are on, never past half the slot.
+      if (t.x >= box.x + box.w / 2) box.w = Math.max(box.w / 2, Math.min(box.w, t.x - box.x - 1));
+      else if (t.x + t.w > box.x) {
+        const right = box.x + box.w;
+        box.x = Math.min(right - box.w / 2, t.x + t.w + 1);
+        box.w = right - box.x;
+      }
+    }
   }
+  layers.push({ type: 'logo', id: 'logo', box: logoBox, align: 'left' });
+  if (partnerBox) layers.push({ type: 'partners', id: 'partners', box: partnerBox, align: 'right' });
 
   return {
     version: 2,
     aspect: a.imageWidth / a.imageHeight,
     backdrop: { kind: 'art' },
     layers,
-    copy,
-    improvements: 'Designed by the image model, measured line by line, then set in the brand’s own type and colours.'
+    copy: set,
+    improvements: [
+      shared
+        ? 'Designed by the image model, measured line by line, then set in the brand’s own type and colours — with the words shared across the lines it drew.'
+        : 'Designed by the image model, measured line by line, then set in the brand’s own type and colours, breaking where it broke.',
+      marked ? 'The logos sit where the design put them.' : 'The logos sit in the band along the foot.'
+    ].join(' ')
   };
 }
 
@@ -501,7 +731,11 @@ export function brandFontShare(texts: MeasuredText[], families: string[], slots:
   const tiered = texts.filter((t) => t.tier);
   if (tiered.length) {
     const supplied = new Set(slots);
-    return supplied.size ? tiered.filter((t) => supplied.has(t.tier!)).length / tiered.length : null;
+    // Measured against every line, not only the ones that named a slot. Counting only the tiered
+    // lines made this number unable to fail: we send a file for all four slots, so every line that
+    // named one had named ours, and the answer was always 100%. A line the route set in a face of
+    // its own names no slot, and that is exactly the case this number exists to catch.
+    return supplied.size ? tiered.filter((t) => supplied.has(t.tier!)).length / texts.length : null;
   }
   const named = texts.filter((t) => t.fontName);
   // The route need not say which face it used. That is not the brand font losing the match, it is
