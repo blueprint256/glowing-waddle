@@ -117,7 +117,14 @@ Once per run, then once per option (`services/designPoster.ts`, `design/poster.t
    about — the colour was changed, and the artwork was shaded to compensate for having changed it.
 
    Each box is given a little headroom and the renderer sets the words at the measured size, coming
-   down from it only where the brand's own typeface needs the room. Words drawn in capitals are set
+   down from it only where the brand's own typeface needs the room. Each line is set in the face and
+   at the weight it was drawn in — the measurement says which of the brand's font files it matched,
+   the two headline slots being the display face and the two smaller ones the text face — rather than
+   a face chosen by role. A phrase starred for emphasis takes a second colour only if the design drew
+   one. A measured row can be one box whose type wrapped inside it, and its breaks are then unknown,
+   so it is not held as one line; and the renderer lets go of a held break that would cost more than
+   a fifth of the drawn size, since a break that expensive is a misreading rather than a decision.
+   Words drawn in capitals are set
    in capitals — a design draws them with the letters themselves rather than with a style, so this
    is read from the drawn letters. The facts are set as the hierarchy they were drawn as: each line
    at its own measured size and in its own colour, the date large and the place small, and without
@@ -177,6 +184,18 @@ It re-reads the saved measurement, rebuilds the scene through today's code, rend
 scores the result against the design it came from, printing what changed. A fault found in a run is
 fixed and then checked against **that same run**, rather than against a fresh design that is a
 different poster with different faults — and every run ever paid for becomes a permanent test case.
+A poster that already has its measurement saved can be rebuilt from inside the app too, with
+`rebuild: true` on a poster edit: nothing is drawn and nothing is measured, so it costs nothing, and
+the colours are read off the design again so an improvement in reading them reaches it as well.
+
+**Reading the colours.** The colour of each line is read off the design, never chosen. The type
+measurement also returns the design with its type taken off, so the letters are found by what they
+changed between the two pictures, whatever lies behind them, and their colour in the design is the
+ink. The simpler reading — the most common colour in a box is the ground, and the ink is what stands
+away from it — is kept only for when the text-free picture is missing: over a photograph it fails,
+and on the second live run it read the crowd behind a cream headline as the ink and set the headline
+near-black.
+
 Drafts made before measurements were kept can still be re-rendered, which exercises the renderer,
 the checks and the repairs, but not the part that reads the measurement. For those there is a
 middle way: **measure the same design again** (`remeasure: true` on a poster edit). The image model
