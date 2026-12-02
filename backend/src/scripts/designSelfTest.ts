@@ -28,6 +28,8 @@ import { COPY_TOOL, DIRECTION, RESERVED, composeDirection, copyPrompt, direction
 import { drawnInCapitals } from '../design/measuredText';
 import { replication, replicationNote } from '../design/replication';
 import { boxPixels, inkFromPixels } from '../design/inkColour';
+import { coverage, matchLogo, matchVerdict, ncc, resampleTo, type Grey } from '../design/logoMatch';
+import { HARD_COPY, logoPrompt, textPrompt } from '../services/designProbe';
 import { BROKEN, brokenIssues, isBroken } from '../design/checks';
 import { FAL_MODELS, FAL_PRICES, seedreamSize } from '../services/falService';
 import { htmlSkeleton, readMeasuredText, readOverlayHtml, shapeOf, type MeasuredText } from '../design/measuredText';
@@ -836,6 +838,72 @@ async function main() {
         at.left === 512 && at.top === 320 && at.width === 410 && at.height === 128 &&
         offEdge.left + offEdge.width <= 1024 && offEdge.top + offEdge.height <= 1280 && offEdge.width > 0,
       'the colour a design set its words in is read back off the design, and no colour is invented'
+    );
+  }
+
+  // Measuring a logo against the file it was meant to be. This is what the Seedream-native proposal
+  // turns on: when the image model is handed a brand's own logo and asked to place it into a poster
+  // it drew, is what comes back the same mark? The published figure for that model is about
+  // preserving regions it was not asked to change; a logo being placed is the region it is asked to
+  // change, drawn afresh from a reference, so the question is open and has to be measured.
+  //
+  // The measure is a normalised cross-correlation searched over scale and position, so it answers
+  // about shape and ignores brightness: a mark rendered lighter is still that mark, a mark with a
+  // piece in the wrong place is not.
+  {
+    const grey = (w: number, h: number, f: (x: number, y: number) => number): Grey => {
+      const d = new Uint8Array(w * h);
+      for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) d[y * w + x] = f(x, y);
+      return { data: d, width: w, height: h };
+    };
+    // A mark with the shape of a real one: a ring with a bar through it. `gap` breaks the ring,
+    // which is the kind of fault that matters and the kind an average over pixels would miss.
+    const mark = (w: number, gap: boolean): Grey =>
+      grey(w, w, (x, y) => {
+        const dx = x - w / 2;
+        const dy = y - w / 2;
+        const r = Math.hypot(dx, dy) / (w / 2);
+        const onRing = r > 0.55 && r < 0.85 && !(gap && Math.atan2(dy, dx) > 0.3 && Math.atan2(dy, dx) < 1.6);
+        const bar = Math.abs(dy) < w * 0.08 && Math.abs(dx) < w * 0.45;
+        return onRing || bar ? 20 : 245;
+      });
+    const logo = mark(120, false);
+    // The mark placed into a poster region: smaller, off-centre, over a textured ground.
+    const placed = (m: Grey, dim = false): Grey => {
+      const r = grey(300, 200, (x, y) => 200 + ((x * 5 + y * 3) % 17));
+      const lw = 140;
+      const l = resampleTo(m, lw, lw);
+      for (let y = 0; y < lw; y++) for (let x = 0; x < lw; x++) r.data[(y + 30) * 300 + (x + 90)] = l.data[y * lw + x];
+      return dim ? grey(300, 200, (x, y) => Math.round(r.data[y * 300 + x] * 0.5 + 40)) : r;
+    };
+    const faithful = matchLogo(placed(logo), logo);
+    const broken = matchLogo(placed(mark(120, true)), logo);
+    const empty = matchLogo(grey(300, 200, (x, y) => 200 + ((x * 5 + y * 3) % 17)), logo);
+    const square = grey(120, 120, (x, y) => (x > 20 && x < 100 && y > 20 && y < 100 && !(x > 40 && x < 80 && y > 40 && y < 80) ? 20 : 245));
+    check(
+      faithful.score >= 0.9 && matchVerdict(faithful.score) === 'same' &&
+        // A mark rendered lighter or darker is still the same mark.
+        Math.abs(matchLogo(placed(logo, true), logo).score - faithful.score) < 0.05 &&
+        // A broken ring falls out of "same"; another mark entirely is "different".
+        broken.score < 0.9 && matchLogo(placed(logo), square).score < 0.7 &&
+        // An empty slot says so, rather than reporting a match with nothing.
+        empty.covered < 0.02 && empty.score < 0.7 && coverage(placed(logo)) > 0.05 &&
+        ncc(logo, logo) > 0.999 &&
+        matchVerdict(0.95) === 'same' && matchVerdict(0.8) === 'close' && matchVerdict(0.4) === 'different',
+      `a logo is measured against the file it was meant to be (faithful ${faithful.score.toFixed(2)}, ring broken ${broken.score.toFixed(2)}, empty slot ${empty.score.toFixed(2)})`
+    );
+
+    // And what the probes ask for, so neither can quietly stop asking for the thing being tested.
+    const lp = logoPrompt(['Claude', 'blueprint']);
+    const tp = textPrompt([HARD_COPY.headline, ...HARD_COPY.details]);
+    check(
+      /Figure 2 is the Claude logo; Figure 3 is the blueprint logo/.test(lp) &&
+        /remove the marker words entirely/.test(lp) && /a trademark/.test(lp) && /Change nothing else/.test(lp) &&
+        // The hard copy is hard in the ways a club's poster is hard, and is asked for verbatim.
+        /"Saturday 18 December 2026"/.test(tp) && /"6:00 pm \u2013 9:30 pm"/.test(tp) && /"The Innovation Hub, Kampala"/.test(tp) &&
+        /Every character matters/.test(tp) && /no logo, no emblem/.test(tp) &&
+        HARD_COPY.headline.includes('&'),
+      'the probes ask for exactly what they are testing'
     );
   }
 

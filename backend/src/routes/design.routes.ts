@@ -511,6 +511,64 @@ router.delete('/brand-kit/fonts/:fontId', isAuthenticated, canManageTasks, async
  * — fal.ai for Seedream, which designs the poster, and for Ideogram, which measures its type;
  * Anthropic for the words, the review and described changes — plus the renderer and the models used.
  */
+/**
+ * The two probes behind the Seedream-native proposal (services/designProbe.ts).
+ *
+ * They spend money, so they sit behind the same gate as designing a poster and count against the
+ * same monthly allowance, and each one says what it will cost before it is asked to spend it.
+ */
+router.post('/tasks/:id/posters/:ref/probe/logos', isAuthenticated, canManageTasks, validateMongoId('id'), checkTaskOwnership, async (req: Request, res: Response) => {
+  try {
+    const task = await Task.findById(req.params.id);
+    if (!task) throw new DesignError(404, 'Post not found');
+    const { findDesign } = await import('../services/designEdits');
+    const { probeLogoComposite, probeCost } = await import('../services/designProbe');
+    const { engineKit, loadBrandKit } = await import('../services/designBrand');
+    const { design } = findDesign(task as any, String(req.params.ref));
+    const doc = design.doc as any;
+    const kit = engineKit(await loadBrandKit(task.ownerId));
+
+    // The slots as the design marked them, paired with the real files meant to fill them.
+    const scene = doc.scene;
+    const logoBox = (scene?.layers || []).find((l: any) => l.type === 'logo')?.box;
+    const partnerBox = (scene?.layers || []).find((l: any) => l.type === 'partners')?.box;
+    const primary = (kit.logos || []).find((l: any) => l.role === 'primary') || (kit.logos || [])[0];
+    const want: any[] = [];
+    if (primary && logoBox) {
+      const v = (primary.variants || []).find((x: any) => x.variant === 'color') || (primary.variants || [])[0];
+      if (v) want.push({ name: primary.name, role: 'primary', asset: v, box: logoBox });
+    }
+    const sponsors = doc.sponsors || [];
+    if (partnerBox && sponsors.length) {
+      const each = partnerBox.w / sponsors.length;
+      sponsors.forEach((sp: any, i: number) => {
+        if (sp?.logo) want.push({ name: sp.name, role: 'partner', asset: sp.logo, box: { ...partnerBox, x: partnerBox.x + each * i, w: each } });
+      });
+    }
+    if (!want.length) throw new DesignError(422, 'This poster has no logo slots to place anything in.');
+
+    await assertAllowance(req.user!, 'designs');
+    const result = await probeLogoComposite(doc, want, req.user!._id as Id);
+    res.json({ success: true, expected: probeCost.logos(want.length), probe: result });
+  } catch (error) {
+    fail(res, error, 'Couldn\u2019t place the logos.');
+  }
+});
+
+router.post('/tasks/:id/probe/text', isAuthenticated, canManageTasks, validateMongoId('id'), checkTaskOwnership, async (req: Request, res: Response) => {
+  try {
+    const task = await Task.findById(req.params.id);
+    if (!task) throw new DesignError(404, 'Post not found');
+    const { probeTextAccuracy, probeCost } = await import('../services/designProbe');
+    const count = Math.max(1, Math.min(12, Number(req.body?.count) || 6));
+    await assertAllowance(req.user!, 'designs');
+    const result = await probeTextAccuracy(count, 1024, 1280, req.user!._id as Id);
+    res.json({ success: true, expected: probeCost.text(count), probe: result });
+  } catch (error) {
+    fail(res, error, 'Couldn\u2019t draw the probe posters.');
+  }
+});
+
 router.get('/admin/status', isAuthenticated, isSystemAdmin, async (_req: Request, res: Response) => {
   try {
     const { getProviderKey } = await import('../services/llmService');
