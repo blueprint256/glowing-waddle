@@ -551,12 +551,15 @@ router.post('/tasks/:id/posters/:ref/probe/logos', isAuthenticated, canManageTas
     if (!want.length) throw new DesignError(422, 'This poster has no logo slots to place anything in.');
 
     const dry = req.body?.dry === true;
-    if (!dry) await assertAllowance(req.user!, 'designs');
+    // Scoring a picture this account already paid for costs nothing and spends nothing.
+    const measureUrl = typeof req.body?.measureUrl === 'string' ? req.body.measureUrl : undefined;
+    const free = dry || !!measureUrl;
+    if (!free) await assertAllowance(req.user!, 'designs');
     // A probe exists to be read, so when it fails it says why rather than swallowing the reason.
-    const result = await probeLogoComposite(doc, want, req.user!._id as Id, dry).catch((e: any) => {
+    const result = await probeLogoComposite(doc, want, req.user!._id as Id, dry, measureUrl).catch((e: any) => {
       throw new DesignError(502, `Placing the logos failed: ${String(e?.message || e).slice(0, 400)}`);
     });
-    res.json({ success: true, expected: dry ? 0 : probeCost.logos(want.length), probe: result });
+    res.json({ success: true, expected: free ? 0 : probeCost.logos(want.length), probe: result });
   } catch (error) {
     if (error instanceof DesignError || error instanceof AIError) return fail(res, error, 'Couldn\u2019t place the logos.');
     console.error('probe/logos', error);

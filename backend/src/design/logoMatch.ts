@@ -51,6 +51,45 @@ function sample(img: Grey, x: number, y: number): number {
   return a * (1 - fx) * (1 - fy) + b * fx * (1 - fy) + c * (1 - fx) * fy + d * fx * fy;
 }
 
+/**
+ * The edges of a picture: how fast it changes at each pixel.
+ *
+ * Correlating brightness directly is dominated by whatever is largest in the frame, which for a
+ * logo on a poster is the background. The first real run showed it plainly: a mark that had been
+ * placed correctly scored 0.32, because its crop held a smooth gradient and a bright rule and the
+ * mark itself was a seventh of the area. A logo is a shape, and a shape is its edges \u2014 a gradient
+ * has almost none, a flat ground none at all, so comparing edges compares the thing we mean.
+ */
+export function edges(img: Grey): Grey {
+  const out = new Uint8Array(img.width * img.height);
+  for (let y = 0; y < img.height; y++) {
+    for (let x = 0; x < img.width; x++) {
+      const gx =
+        at(img, x + 1, y - 1) + 2 * at(img, x + 1, y) + at(img, x + 1, y + 1) -
+        (at(img, x - 1, y - 1) + 2 * at(img, x - 1, y) + at(img, x - 1, y + 1));
+      const gy =
+        at(img, x - 1, y + 1) + 2 * at(img, x, y + 1) + at(img, x + 1, y + 1) -
+        (at(img, x - 1, y - 1) + 2 * at(img, x, y - 1) + at(img, x + 1, y - 1));
+      out[y * img.width + x] = Math.min(255, Math.round(Math.hypot(gx, gy) / 4));
+    }
+  }
+  return { data: out, width: img.width, height: img.height };
+}
+
+/**
+ * The share of a picture that is a strong edge: how much of it is drawn detail rather than ground.
+ *
+ * Measured on edges, not on brightness. A brightness histogram calls a smooth gradient "covered",
+ * because its ends differ from its middle, which made an empty slot look as though something had
+ * been placed in it. A gradient has almost no edges, and a mark is nothing but edges.
+ */
+export function coverage(img: Grey, floor = 40): number {
+  const e = edges(img);
+  let on = 0;
+  for (let i = 0; i < e.data.length; i++) if (e.data[i] >= floor) on += 1;
+  return e.data.length ? on / e.data.length : 0;
+}
+
 /** The same picture at another size. */
 export function resampleTo(img: Grey, width: number, height: number): Grey {
   const out = new Uint8Array(width * height);
@@ -93,77 +132,121 @@ export function ncc(a: Grey, b: Grey): number {
   return num / Math.sqrt(va * vb);
 }
 
-/** The share of a picture that differs from its most common value: how much of it is mark. */
-export function coverage(img: Grey): number {
-  const bins = new Uint32Array(256);
-  for (let i = 0; i < img.data.length; i++) bins[img.data[i]] += 1;
-  let ground = 0;
-  for (let v = 1; v < 256; v++) if (bins[v] > bins[ground]) ground = v;
-  let off = 0;
-  for (let i = 0; i < img.data.length; i++) if (Math.abs(img.data[i] - ground) > 24) off += 1;
-  return img.data.length ? off / img.data.length : 0;
+/**
+ * Where the mark is in an edge map: the largest connected run of edges, with whatever sits beside
+ * it taken in too.
+ *
+ * Not simply the box around every edge in the crop. A poster has furniture — a rule, a border, the
+ * edge of a photograph — and on the first real run a box drawn around everything stretched from a
+ * hairline rule to the logo and swallowed the lot, which collapsed every score to nothing. The
+ * largest run of edges is the mark; a wordmark set beside a symbol is two runs, so anything
+ * overlapping the first once it is grown a little is folded in, and a hairline sitting apart is not.
+ */
+export function inkBox(e: Grey, floor = 40): { left: number; top: number; width: number; height: number } | null {
+  const seen = new Int32Array(e.width * e.height).fill(-1);
+  const boxes: { left: number; top: number; right: number; bottom: number; n: number }[] = [];
+  const stack: number[] = [];
+  for (let p = 0; p < seen.length; p++) {
+    if (seen[p] !== -1 || e.data[p] < floor) continue;
+    const id = boxes.length;
+    const box = { left: e.width, top: e.height, right: -1, bottom: -1, n: 0 };
+    seen[p] = id;
+    stack.push(p);
+    while (stack.length) {
+      const q = stack.pop()!;
+      const qx = q % e.width;
+      const qy = (q / e.width) | 0;
+      box.n += 1;
+      if (qx < box.left) box.left = qx;
+      if (qx > box.right) box.right = qx;
+      if (qy < box.top) box.top = qy;
+      if (qy > box.bottom) box.bottom = qy;
+      for (let dy = -1; dy <= 1; dy++) {
+        for (let dx = -1; dx <= 1; dx++) {
+          const nx = qx + dx;
+          const ny = qy + dy;
+          if (nx < 0 || ny < 0 || nx >= e.width || ny >= e.height) continue;
+          const r = ny * e.width + nx;
+          if (seen[r] !== -1 || e.data[r] < floor) continue;
+          seen[r] = id;
+          stack.push(r);
+        }
+      }
+    }
+    boxes.push(box);
+  }
+  if (!boxes.length) return null;
+  const main = boxes.reduce((a, b) => (b.n > a.n ? b : a));
+  // A little room around the mark, so a symbol set beside a wordmark joins it and a rule does not.
+  const near = Math.max(2, Math.round(Math.max(main.right - main.left, main.bottom - main.top) * 0.25));
+  let { left, top, right, bottom } = main;
+  for (const b of boxes) {
+    if (b === main || b.n < main.n * 0.02) continue;
+    const touches = b.left <= right + near && b.right >= left - near && b.top <= bottom + near && b.bottom >= top - near;
+    if (!touches) continue;
+    left = Math.min(left, b.left);
+    top = Math.min(top, b.top);
+    right = Math.max(right, b.right);
+    bottom = Math.max(bottom, b.bottom);
+  }
+  return { left, top, width: right - left + 1, height: bottom - top + 1 };
+}
+
+/** A sub-rectangle of a picture. */
+function crop(img: Grey, box: { left: number; top: number; width: number; height: number }): Grey {
+  const out = new Uint8Array(box.width * box.height);
+  for (let y = 0; y < box.height; y++)
+    for (let x = 0; x < box.width; x++) out[y * box.width + x] = at(img, box.left + x, box.top + y);
+  return { data: out, width: box.width, height: box.height };
+}
+
+/** A picture fitted inside a square of `side`, keeping its proportions, the rest left empty. */
+function letterbox(img: Grey, side: number): Grey {
+  const scale = Math.min(side / img.width, side / img.height);
+  const w = Math.max(1, Math.round(img.width * scale));
+  const h = Math.max(1, Math.round(img.height * scale));
+  const fitted = resampleTo(img, w, h);
+  const out = new Uint8Array(side * side);
+  const ox = Math.floor((side - w) / 2);
+  const oy = Math.floor((side - h) / 2);
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) out[(y + oy) * side + x + ox] = fitted.data[y * w + x];
+  return { data: out, width: side, height: side };
 }
 
 /**
- * The best match of a logo inside a region of a poster, over scale and position.
+ * How closely the mark in a region of a poster matches the logo file it was meant to be.
  *
- * Both pictures are brought down to a common working size first, because a mark's identity is in
- * its shape at a glance and not in its hundredth pixel, and because the search is then cheap enough
- * to be thorough. Scale runs from a third of the region's width to filling it; position is searched
- * on a grid and then refined once around the best point.
+ * Both are reduced to their edges, the box around those edges is found, and the two boxes are
+ * fitted into a common square keeping their proportions. That is how a person compares two logos:
+ * put them side by side at the same size and look. It replaces searching for the mark by
+ * correlation, which was the first attempt and was not steady enough to trust \u2014 the answer moved
+ * with the step size of the search, and a correctly placed mark scored anywhere from 0.32 to 0.74
+ * depending on how the crop happened to line up with the sizes being tried.
+ *
+ * Because the fit keeps proportions, a mark drawn at the wrong aspect loses marks for it, which is
+ * right: a stretched logo is a wrong logo.
  */
-export function matchLogo(region: Grey, logo: Grey, opts: { work?: number; scales?: number } = {}): LogoMatch {
-  const work = opts.work ?? 128;
-  const steps = opts.scales ?? 8;
-  // The region at the working size; the logo is resampled per scale inside the loop.
-  const rw = region.width >= region.height ? work : Math.max(8, Math.round((region.width / region.height) * work));
-  const rh = region.width >= region.height ? Math.max(8, Math.round((region.height / region.width) * work)) : work;
-  const r = resampleTo(region, rw, rh);
-  const aspect = logo.height / Math.max(1, logo.width);
-
-  const covered = coverage(r);
-  let best = { score: -1, share: 0, ox: 0, oy: 0 };
-
-  /** One trial: the logo at this width and offset, against the region beneath it. */
-  const tryAt = (lw: number, ox: number, oy: number): void => {
-    const lh = Math.max(6, Math.round(lw * aspect));
-    if (lw < 6 || lh > rh || lw > rw || ox < 0 || oy < 0 || ox + lw > rw || oy + lh > rh) return;
-    const l = resampleTo(logo, lw, lh);
-    const patch = new Uint8Array(lw * lh);
-    for (let y = 0; y < lh; y++) for (let x = 0; x < lw; x++) patch[y * lw + x] = r.data[(y + oy) * rw + (x + ox)];
-    const score = ncc({ data: patch, width: lw, height: lh }, l);
-    if (score > best.score) best = { score, share: lw / rw, ox, oy };
+export function matchLogo(region: Grey, logo: Grey, opts: { side?: number } = {}): LogoMatch {
+  const side = opts.side ?? 160;
+  const er = edges(region);
+  const el = edges(logo);
+  const covered = (() => {
+    let on = 0;
+    for (let i = 0; i < er.data.length; i++) if (er.data[i] >= 40) on += 1;
+    return er.data.length ? on / er.data.length : 0;
+  })();
+  const br = inkBox(er);
+  const bl = inkBox(el);
+  if (!br || !bl || br.width < 3 || br.height < 3) return { score: 0, scale: 0, at: { x: 0, y: 0 }, covered };
+  const a = letterbox(crop(er, br), side);
+  const b = letterbox(crop(el, bl), side);
+  return {
+    score: ncc(a, b),
+    // What share of the region the mark occupies, and where it sits in it.
+    scale: br.width / Math.max(1, er.width),
+    at: { x: br.left / Math.max(1, er.width), y: br.top / Math.max(1, er.height) },
+    covered
   };
-
-  // A coarse sweep to find roughly where and how large the mark is.
-  let stepX = 1;
-  let stepY = 1;
-  for (let s = 0; s < steps; s++) {
-    const share = 0.3 + (0.7 * s) / Math.max(1, steps - 1);
-    const lw = Math.max(6, Math.round(rw * share));
-    const lh = Math.max(6, Math.round(lw * aspect));
-    if (lh > rh) continue;
-    const grid = 8;
-    stepX = Math.max(1, Math.round((rw - lw) / grid));
-    stepY = Math.max(1, Math.round((rh - lh) / grid));
-    for (let oy = 0; oy + lh <= rh; oy += stepY) for (let ox = 0; ox + lw <= rw; ox += stepX) tryAt(lw, ox, oy);
-  }
-  if (best.score < -0.5) return { score: 0, scale: 0, at: { x: 0, y: 0 }, covered };
-
-  // Then a refinement around it, pixel by pixel and in finer steps of size. The coarse grid lands
-  // within a few pixels of the mark, and a few pixels of misalignment costs a correlation far more
-  // than it costs the eye — without this a mark that is plainly the same scored 0.67.
-  for (let pass = 0; pass < 2; pass++) {
-    const centre = { ...best };
-    const widthStep = Math.max(1, Math.round(rw * 0.02));
-    for (let dw = -2; dw <= 2; dw++) {
-      const lw = Math.round(centre.share * rw) + dw * widthStep;
-      for (let dy = -stepY; dy <= stepY; dy++) for (let dx = -stepX; dx <= stepX; dx++) tryAt(lw, centre.ox + dx, centre.oy + dy);
-    }
-    stepX = Math.max(1, Math.round(stepX / 3));
-    stepY = Math.max(1, Math.round(stepY / 3));
-  }
-  return { score: best.score, scale: best.share, at: { x: best.ox / rw, y: best.oy / rh }, covered };
 }
 
 /** What a score means, in words, so a report reads the same way every time. */

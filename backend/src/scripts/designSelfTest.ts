@@ -868,26 +868,39 @@ async function main() {
         return onRing || bar ? 20 : 245;
       });
     const logo = mark(120, false);
-    // The mark placed into a poster region: smaller, off-centre, over a textured ground.
-    const placed = (m: Grey, dim = false): Grey => {
-      const r = grey(300, 200, (x, y) => 200 + ((x * 5 + y * 3) % 17));
-      const lw = 140;
+    // A poster's own furniture in the crop as well: a gradient and a hairline rule, which is what a
+    // real one holds. A box drawn around every edge in the crop stretched from the rule to the mark
+    // and collapsed every score to nothing, so the mark is found as a connected run of edges.
+    const onPoster = (m: Grey, share = 0.26, dim = false): Grey => {
+      const W = 460;
+      const H = 256;
+      const r = grey(W, H, (x, y) => Math.round(200 + 40 * (x / W) + 10 * (y / H)));
+      for (let y = 40; y < H - 40; y++) r.data[y * W + 20] = 252;
+      const lw = Math.round(W * share);
       const l = resampleTo(m, lw, lw);
-      for (let y = 0; y < lw; y++) for (let x = 0; x < lw; x++) r.data[(y + 30) * 300 + (x + 90)] = l.data[y * lw + x];
-      return dim ? grey(300, 200, (x, y) => Math.round(r.data[y * 300 + x] * 0.5 + 40)) : r;
+      const ox = 160;
+      const oy = Math.max(0, Math.round(H / 2 - lw / 2));
+      for (let y = 0; y < lw && oy + y < H; y++)
+        for (let x = 0; x < lw; x++) {
+          const v = l.data[y * lw + x];
+          if (v < 200) r.data[(oy + y) * W + x + ox] = v;
+        }
+      return dim ? grey(W, H, (x, y) => Math.round(r.data[y * W + x] * 0.5 + 40)) : r;
     };
-    const faithful = matchLogo(placed(logo), logo);
-    const broken = matchLogo(placed(mark(120, true)), logo);
-    const empty = matchLogo(grey(300, 200, (x, y) => 200 + ((x * 5 + y * 3) % 17)), logo);
+    const faithful = matchLogo(onPoster(logo), logo);
+    const broken = matchLogo(onPoster(mark(120, true)), logo);
+    const empty = matchLogo(grey(460, 256, (x, y) => Math.round(200 + 40 * (x / 460))), logo);
     const square = grey(120, 120, (x, y) => (x > 20 && x < 100 && y > 20 && y < 100 && !(x > 40 && x < 80 && y > 40 && y < 80) ? 20 : 245));
     check(
       faithful.score >= 0.9 && matchVerdict(faithful.score) === 'same' &&
-        // A mark rendered lighter or darker is still the same mark.
-        Math.abs(matchLogo(placed(logo, true), logo).score - faithful.score) < 0.05 &&
+        // A mark rendered lighter or darker is still the same mark: edges, not brightness.
+        matchLogo(onPoster(logo, 0.26, true), logo).score >= 0.9 &&
         // A broken ring falls out of "same"; another mark entirely is "different".
-        broken.score < 0.9 && matchLogo(placed(logo), square).score < 0.7 &&
+        broken.score < 0.9 && matchLogo(onPoster(logo), square).score < 0.7 &&
         // An empty slot says so, rather than reporting a match with nothing.
-        empty.covered < 0.02 && empty.score < 0.7 && coverage(placed(logo)) > 0.05 &&
+        empty.covered < 0.001 && empty.score < 0.7 && coverage(onPoster(logo)) > 0.005 &&
+        // A mark too small to judge is reported as small, so the number is not read as a verdict.
+        matchLogo(onPoster(logo, 0.12), logo).scale < 0.15 &&
         ncc(logo, logo) > 0.999 &&
         matchVerdict(0.95) === 'same' && matchVerdict(0.8) === 'close' && matchVerdict(0.4) === 'different',
       `a logo is measured against the file it was meant to be (faithful ${faithful.score.toFixed(2)}, ring broken ${broken.score.toFixed(2)}, empty slot ${empty.score.toFixed(2)})`

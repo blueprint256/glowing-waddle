@@ -51,6 +51,8 @@ export interface LogoProbeResult {
   prompt: string;
   /** Everything but the call that spends, for telling our faults from the model's. */
   dry?: true;
+  /** A picture already paid for, scored again rather than placed again. */
+  measured?: string;
 }
 
 /** Greyscale raw pixels of a region of an image, for the match. */
@@ -85,7 +87,8 @@ export async function probeLogoComposite(
   doc: SceneDoc,
   logos: { name: string; role: string; asset: LogoAsset; box: Box }[],
   userId: Id,
-  dry = false
+  dry = false,
+  measureUrl?: string
 ): Promise<LogoProbeResult> {
   if (!doc.conceptUrl) throw new Error('This poster has no design on file to place logos into.');
   if (!logos.length) throw new Error('No logos to place.');
@@ -96,7 +99,15 @@ export async function probeLogoComposite(
   // A dry run does everything but the one call that spends: it fetches the design and the logo
   // files, measures each mark against itself, and writes out the crops. If that passes, whatever
   // goes wrong on a real run is the model's end, not ours — which is worth knowing for nothing.
-  const { image, width, height, cost } = dry
+  // A picture already paid for, measured again. The measure itself has been wrong more than once,
+  // and getting it right should not cost another placement: the result of a run can be re-scored as
+  // often as it takes, for nothing.
+  const { image, width, height, cost } = measureUrl
+    ? await loadPicture(measureUrl).then(async (p) => {
+        const meta = await sharp(p.buffer).metadata();
+        return { image: p.buffer, width: meta.width || 1024, height: meta.height || 1280, cost: 0 };
+      })
+    : dry
     ? { image: design, width: doc.background?.width || 1024, height: doc.background?.height || 1280, cost: 0 }
     : await seedreamPoster({
         prompt,
@@ -111,8 +122,10 @@ export async function probeLogoComposite(
   for (let i = 0; i < logos.length; i++) {
     const l = logos[i];
     // A little wider than the slot, because the model places the mark where it judges best and the
-    // question is whether the mark is right, not whether it landed on our pixel.
-    const pad = 0.25;
+    // question is whether the mark is right, not whether it landed on our pixel. Only a little,
+    // though: a generous crop fills up with the poster's own furniture, and the mark it is meant to
+    // be about ends up a small part of what is being looked at.
+    const pad = 0.1;
     const box: Box = {
       x: Math.max(0, l.box.x - l.box.w * pad),
       y: Math.max(0, l.box.y - l.box.h * pad * 2),
@@ -145,7 +158,8 @@ export async function probeLogoComposite(
     logos: out,
     cost,
     prompt,
-    dry: dry || undefined
+    dry: dry || undefined,
+    measured: measureUrl || undefined
   };
 }
 
