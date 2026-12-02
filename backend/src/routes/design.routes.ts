@@ -518,6 +518,9 @@ router.delete('/brand-kit/fonts/:fontId', isAuthenticated, canManageTasks, async
  * same monthly allowance, and each one says what it will cost before it is asked to spend it.
  */
 router.post('/tasks/:id/posters/:ref/probe/logos', isAuthenticated, canManageTasks, validateMongoId('id'), checkTaskOwnership, async (req: Request, res: Response) => {
+  // A probe reports whatever went wrong, wherever it went wrong — including while loading its own
+  // code or reading the brand kit. A broken import once came back as "couldn't place the logos",
+  // which sent us looking at the image model for a fault that was a wrong path in this file.
   try {
     const task = await Task.findById(req.params.id);
     if (!task) throw new DesignError(404, 'Post not found');
@@ -555,7 +558,9 @@ router.post('/tasks/:id/posters/:ref/probe/logos', isAuthenticated, canManageTas
     });
     res.json({ success: true, expected: dry ? 0 : probeCost.logos(want.length), probe: result });
   } catch (error) {
-    fail(res, error, 'Couldn\u2019t place the logos.');
+    if (error instanceof DesignError || error instanceof AIError) return fail(res, error, 'Couldn\u2019t place the logos.');
+    console.error('probe/logos', error);
+    return res.status(500).json({ success: false, message: `Couldn\u2019t place the logos: ${String((error as any)?.message || error).slice(0, 400)}` });
   }
 });
 
@@ -571,7 +576,9 @@ router.post('/tasks/:id/probe/text', isAuthenticated, canManageTasks, validateMo
     });
     res.json({ success: true, expected: probeCost.text(count), probe: result });
   } catch (error) {
-    fail(res, error, 'Couldn\u2019t draw the probe posters.');
+    if (error instanceof DesignError || error instanceof AIError) return fail(res, error, 'Couldn\u2019t draw the probe posters.');
+    console.error('probe/text', error);
+    return res.status(500).json({ success: false, message: `Couldn\u2019t draw the probe posters: ${String((error as any)?.message || error).slice(0, 400)}` });
   }
 });
 

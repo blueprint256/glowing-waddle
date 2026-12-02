@@ -1,7 +1,7 @@
 import sharp from 'sharp';
 import type mongoose from 'mongoose';
 import { FAL_MODELS, SEEDREAM_INPUT_FEE, seedreamPoster } from './falService';
-import { uploadBufferToS3 } from './s3Service';
+import { uploadBufferToS3 } from '../utils/s3Service';
 import { loadPicture } from './postPicture';
 import { coverage, matchLogo, matchVerdict, type Grey } from '../design/logoMatch';
 import { boxPixels } from '../design/inkColour';
