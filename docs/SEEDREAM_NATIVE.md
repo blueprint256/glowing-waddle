@@ -116,5 +116,46 @@ carry over. What this branch would drop is the measurement reader, the scene mod
 renderer, the line-break lock, role assignment and the colour reading. That is a large deletion, but
 it is the part that has caused the trouble.
 
-And one finding applies to **both** branches: if 5.5's layer decomposition returns usable text
-layers, it replaces Ideogram in the existing engine too, which is 9 cents of a 14-cent run.
+## Can Seedream's layerize replace Ideogram? No — it costs more, and the plate isn't clean
+
+This was logged here as the finding that would apply to both branches: if 5.5's layer decomposition
+returned usable text layers it would replace Ideogram in the existing engine too, 9 cents of a
+14-cent run. Researched against the vendors' own documentation, the answer is no, on two counts.
+
+**It bills per layer, and Ideogram bills per call.** fal exposes it as
+`bytedance/seedream/v5.5/layerize`: 1.2 cents for the input, then 3 cents for *every* returned
+output — the base image included — at our resolution. Ideogram's 9 cents is flat however many blocks
+of type the poster carries. The decisive detail is that Seedream groups recognised text **by block,
+not by line**, so measuring a poster with a headline, a subhead, a details stack and a call to
+action needs one layer per block: base plus five or six, which is 19 to 22 cents on fal. A published
+hands-on run of one real campaign poster came back as a base plus eight layers and was billed about
+20 cents. Going direct to BytePlus (2 cents an output) or Segmind (2.1 cents) only brings it to
+about 15 cents. No provider gets it under Ideogram's 9 at our block count. The hoped-for saving is
+in fact a doubling, and the premise that "Ideogram is the expensive one" has it backwards: per block
+of type, flat billing is the cheap shape for a poster.
+
+**The base is inpainted, but not reliably text-free.** Ideogram's output field is documented as the
+background *with text removed*, which is what the engine re-sets type onto. Seedream's base is an
+inpainted plate — the vendors are consistent that regions hidden behind extracted elements are
+painted back in — but the same hands-on run found one of four text blocks (a button) still baked
+into the base, and ByteDance's own guidance warns there is no guarantee every piece of text can be
+split into its own layer. For us that is not a warning-level fault: our words would be set on top of
+ghost type, which is doubled text, and the block most at risk is button-shaped — which is what our
+call to action is.
+
+Two smaller gaps, for completeness. **Font size is not a field**: the OCR returns per-line boxes,
+`foreground_color`, a `bold` flag and a `similar_font_family`, but no size, so the engine would have
+to derive size from box height — workable, but it wobbles with which ascenders and descenders happen
+to be in the string. And there is **no way to supply our font files**; Ideogram takes them per tier
+and reports which matched. That second one is diagnostics rather than function, since the engine
+re-sets in the brand font regardless, and it should not be oversold as a blocker.
+
+What is genuinely better there: the OCR gives explicit per-line boxes inside a block, which is the
+thing we had to infer with an em-per-character heuristic after a measured "row" turned out to be one
+internally-wrapped box. If we ever revisit this, that is the part worth wanting.
+
+Worth fixing either way: `FAL_PRICES` tiers Seedream at `mp > 1.6 ? 0.0405 : 0.03`, and fal's pages
+now say 3 cents up to about 2.6 megapixels, above which the edit page says 5.25 cents and the
+layerize page says 4.05 cents — the two pages disagree with each other and both disagree with us.
+Nothing is mis-billed today, because a 1024x1280 poster is 1.31 megapixels and lands in the 3-cent
+tier whichever boundary is right, but the figure is wrong and would bite on any larger format.
