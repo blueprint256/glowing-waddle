@@ -3,7 +3,9 @@ import type mongoose from 'mongoose';
 import { FAL_MODELS, SEEDREAM_INPUT_FEE, seedreamPoster } from './falService';
 import { uploadBufferToS3 } from '../utils/s3Service';
 import { loadPicture } from './postPicture';
-import { coverage, matchLogo, matchVerdict, type Grey } from '../design/logoMatch';
+import { coverage, matchLogo, type Grey } from '../design/logoMatch';
+import { judgeControl, judgeLogo, type LogoJudgement, type LogoVerdict } from './logoJudge';
+import { getProviderKey } from './llmService';
 import { boxPixels } from '../design/inkColour';
 import type { Box, SceneDoc } from '../design/scene';
 import type { LogoAsset } from '../design/types';
@@ -31,14 +33,32 @@ export interface LogoProbe {
   role: string;
   /** The slot in the poster this mark was asked to go in. */
   box: Box;
-  /** -1..1 against the real file, searched over scale and position. */
-  score: number;
-  verdict: 'same' | 'close' | 'different';
-  /** How much of the slot holds anything at all: near zero means nothing was placed. */
-  covered: number;
+  /**
+   * The judgement that counts: a model is shown the crop and the real file and says whether this is
+   * still the logo, after describing what it can actually see in the crop.
+   */
+  judgement?: LogoJudgement;
+  /** The judgement's verdict, or 'unread' when there was no key to ask with. */
+  verdict: LogoVerdict | 'unread';
+  /**
+   * Diagnostics, and nothing more. The correlation decided this question four times and was wrong
+   * four times; it is kept because it costs nothing and `covered` still usefully says whether
+   * anything at all was placed, but it no longer carries a verdict.
+   */
+  pixels: { score: number; covered: number };
   /** The mark as it came back, and the real file, both at the same size, for looking at. */
   gotUrl: string;
   wantUrl: string;
+}
+
+/** The judge, checked against a pairing that is wrong on purpose. */
+export interface LogoControl extends LogoJudgement {
+  /** The crop that was shown. */
+  of: string;
+  /** The logo it was falsely presented as. */
+  against: string;
+  /** False means this run's other answers mean nothing: the judge agreed with whatever it saw. */
+  passed: boolean;
 }
 
 export interface LogoProbeResult {
@@ -47,7 +67,11 @@ export interface LogoProbeResult {
   /** What came back with the logos placed. */
   afterUrl: string;
   logos: LogoProbe[];
+  /** Whether the judge was awake, measured rather than assumed. */
+  control?: LogoControl;
   cost: number;
+  /** What the reading cost, separately from what the placement cost. */
+  judgeCost: number;
   prompt: string;
   /** Everything but the call that spends, for telling our faults from the model's. */
   dry?: true;
@@ -76,12 +100,14 @@ export function logoPrompt(names: string[]): string {
 }
 
 /**
- * The logos placed into a poster by the model that drew it, measured against the real files.
+ * The logos placed into a poster by the model that drew it, read against the real files.
  *
  * The poster used is the design as it was drawn, with its marker words still on it, because that is
- * what the proposed pipeline would hand over. Each mark that comes back is compared with the file
- * it was meant to be, and both are saved at the same size so the numbers can be checked by eye —
- * which for a logo is the judgement that counts.
+ * what the proposed pipeline would hand over. Each mark that comes back is shown to a model beside
+ * the file it was meant to be, which describes what it can see and then judges it (services/
+ * logoJudge.ts says why that replaced the arithmetic). Every crop is still written out at a size
+ * worth looking at, because a logo is finally the eye's call, and the run carries a control so the
+ * reading can be disbelieved when it should be.
  */
 export async function probeLogoComposite(
   doc: SceneDoc,
@@ -99,9 +125,9 @@ export async function probeLogoComposite(
   // A dry run does everything but the one call that spends: it fetches the design and the logo
   // files, measures each mark against itself, and writes out the crops. If that passes, whatever
   // goes wrong on a real run is the model's end, not ours — which is worth knowing for nothing.
-  // A picture already paid for, measured again. The measure itself has been wrong more than once,
-  // and getting it right should not cost another placement: the result of a run can be re-scored as
-  // often as it takes, for nothing.
+  // A picture already paid for, read again. Getting the check right has taken several attempts and
+  // should not cost another placement: the result of a run can be re-read as often as it takes, for
+  // the price of the reading alone.
   const { image, width, height, cost } = measureUrl
     ? await loadPicture(measureUrl).then(async (p) => {
         const meta = await sharp(p.buffer).metadata();
@@ -118,7 +144,13 @@ export async function probeLogoComposite(
         promptName: 'Probe · logos placed by the designer'
       });
 
+  // No key means no judge. The probe still runs and still writes out the crops, because looking at
+  // them is the fallback that always works — it just says plainly that nothing read them.
+  const apiKey = await getProviderKey('anthropic').catch(() => null);
+
   const out: LogoProbe[] = [];
+  const crops: { placed: Buffer; real: Buffer; name: string }[] = [];
+  let judgeCost = 0;
   for (let i = 0; i < logos.length; i++) {
     const l = logos[i];
     // A little wider than the slot, because the model places the mark where it judges best and the
@@ -133,30 +165,52 @@ export async function probeLogoComposite(
       h: Math.min(100, l.box.h * (1 + pad * 4))
     };
     const region = await greyOf(image, boxPixels(box, width, height));
-    const want = await greyOf(files[i]);
-    const m = matchLogo(region, want);
-    const side = 320;
+    const m = matchLogo(region, await greyOf(files[i]));
+    // Large enough to read a wordmark in: a logo judged from a thumbnail is judged on its outline.
+    const side = 640;
     const [got, ref] = await Promise.all([
       sharp(image).extract(boxPixels(box, width, height)).resize(side, null, { fit: 'inside' }).png().toBuffer(),
       sharp(files[i]).flatten({ background: '#ffffff' }).resize(side, null, { fit: 'inside' }).png().toBuffer()
     ]);
+    crops.push({ placed: got, real: ref, name: l.name });
+    const judgement = apiKey ? await judgeLogo({ apiKey, placed: got, real: ref, name: l.name, userId }) : undefined;
+    if (judgement) judgeCost += judgement.cost;
     out.push({
       name: l.name,
       role: l.role,
       box: l.box,
-      score: Number(m.score.toFixed(3)),
-      verdict: matchVerdict(m.score),
-      covered: Number(coverage(region).toFixed(3)),
+      judgement,
+      verdict: judgement ? judgement.verdict : 'unread',
+      pixels: { score: Number(m.score.toFixed(3)), covered: Number(coverage(region).toFixed(3)) },
       gotUrl: await uploadBufferToS3(got, 'image/png', 'design-backgrounds'),
       wantUrl: await uploadBufferToS3(ref, 'image/png', 'design-backgrounds')
     });
+  }
+
+  // The judge, shown one mark beside a logo it is not. This needs two logos to arrange, which is
+  // the normal case here; with one, the run says so rather than quietly going unchecked.
+  let control: LogoControl | undefined;
+  if (apiKey && crops.length > 1) {
+    const c = await judgeControl({
+      apiKey,
+      placed: crops[0].placed,
+      wrong: crops[1].real,
+      wrongName: crops[1].name,
+      userId
+    }).catch(() => null);
+    if (c) {
+      judgeCost += c.cost;
+      control = { ...c, of: crops[0].name, against: crops[1].name };
+    }
   }
 
   return {
     beforeUrl: doc.conceptUrl,
     afterUrl: await uploadBufferToS3(await sharp(image).jpeg({ quality: 92 }).toBuffer(), 'image/jpeg', 'design-backgrounds'),
     logos: out,
+    control,
     cost,
+    judgeCost: Number(judgeCost.toFixed(5)),
     prompt,
     dry: dry || undefined,
     measured: measureUrl || undefined
@@ -189,13 +243,23 @@ export interface TextProbeResult {
   prompt: string;
 }
 
-/** The brief for a text probe: a plain poster, the words stated exactly, nothing else to judge. */
+/**
+ * The brief for a text probe: a plain poster, the words stated exactly, nothing else to judge.
+ *
+ * The count is stated, and surplus is forbidden by name, because that is the fault the first three
+ * posters actually had. None of them misspelled a line it was asked for — every character of every
+ * requested line came back right. Two of the three added something nobody asked for: one invented a
+ * word ("Resperuatly"), the other set the club's name twice and misspelled the second copy
+ * ("Rotapact"). The model spells what it is given and invents what it isn't, so the instruction
+ * worth strengthening is the one about surplus, not the one about accuracy.
+ */
 export function textPrompt(lines: string[]): string {
   return [
     'A clean, modern event poster, portrait, on a plain pale background with a simple geometric shape or two. No photograph, no logo, no emblem of any kind.',
-    'Set exactly these lines and no others, spelled exactly as written, each on its own line:',
+    `Set exactly these ${lines.length} lines of text, spelled exactly as written, each on its own line:`,
     ...lines.map((l) => `  "${l}"`),
-    'Every character matters: the digits of the date, the colon and the meridiem in the time, the comma in the place name, the ampersand, the dash. Do not abbreviate, reword, translate, reorder or add anything.'
+    'Every character matters: the digits of the date, the colon and the meridiem in the time, the comma in the place name, the ampersand, the dash. Do not abbreviate, reword, translate or reorder anything.',
+    `The poster must carry those ${lines.length} lines and no other text whatsoever. Do not set any line twice. Do not add a sign-off, a greeting, a closing word, a tagline, a caption, a label, a web address, a price, a decorative word or any other text of your own, anywhere on the poster, at any size. If you are unsure whether something belongs, leave it out: ${lines.length} lines, nothing more.`
   ].join('\n');
 }
 

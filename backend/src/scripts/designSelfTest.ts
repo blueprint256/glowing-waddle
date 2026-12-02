@@ -29,6 +29,7 @@ import { drawnInCapitals } from '../design/measuredText';
 import { replication, replicationNote } from '../design/replication';
 import { boxPixels, inkFromPixels } from '../design/inkColour';
 import { coverage, matchLogo, matchVerdict, ncc, resampleTo, type Grey } from '../design/logoMatch';
+import { readJudgement } from '../services/logoJudge';
 import { HARD_COPY, logoPrompt, textPrompt } from '../services/designProbe';
 import { BROKEN, brokenIssues, isBroken } from '../design/checks';
 import { FAL_MODELS, FAL_PRICES, seedreamSize } from '../services/falService';
@@ -906,6 +907,32 @@ async function main() {
       `a logo is measured against the file it was meant to be (faithful ${faithful.score.toFixed(2)}, ring broken ${broken.score.toFixed(2)}, empty slot ${empty.score.toFixed(2)})`
     );
 
+    // The verdict itself is no longer this arithmetic's to give — a model reads the mark and the
+    // file and says. What is tested here is that its answer is taken at no more than its word: a
+    // verdict we can't read, or one that contradicts its own fault list, must not be the one that
+    // lets a broken trademark through.
+    const judged = {
+      unreadable: readJudgement({ reads: 'a ring', verdict: 'probably fine', faults: [], note: '' }),
+      contradictory: readJudgement({ reads: 'a ring', verdict: 'same', faults: ['spelling'], note: '' }),
+      cosmetic: readJudgement({ reads: 'a ring', verdict: 'same', faults: ['colour'], note: '' }),
+      nothing: readJudgement({ reads: 'empty space', present: false, verdict: 'same', faults: [], note: '' }),
+      junkFaults: readJudgement({ reads: 'a ring', verdict: 'same', faults: ['wonky' as any, 'colour'], note: '' }),
+      clean: readJudgement({ reads: 'a ring', verdict: 'same', faults: [], note: 'right' })
+    };
+    check(
+      judged.unreadable.verdict === 'different' &&
+        // "Same, but the spelling is wrong" is not same.
+        judged.contradictory.verdict === 'different' &&
+        // "Same, but the colour is a shade out" is close: the mark is right, the rendering isn't.
+        judged.cosmetic.verdict === 'close' &&
+        // Nothing placed can never read as same, whatever the verdict field says.
+        judged.nothing.verdict === 'different' && judged.nothing.faults.includes('nothing-placed') &&
+        // A fault name we don't know is dropped rather than carried through as data.
+        judged.junkFaults.faults.length === 1 && judged.junkFaults.verdict === 'close' &&
+        judged.clean.verdict === 'same' && judged.clean.faults.length === 0,
+      'a logo reading is taken at no more than its word (an unreadable or self-contradicting "same" is not a pass)'
+    );
+
     // And what the probes ask for, so neither can quietly stop asking for the thing being tested.
     const lp = logoPrompt(['Claude', 'blueprint']);
     const tp = textPrompt([HARD_COPY.headline, ...HARD_COPY.details]);
@@ -915,6 +942,10 @@ async function main() {
         // The hard copy is hard in the ways a club's poster is hard, and is asked for verbatim.
         /"Saturday 18 December 2026"/.test(tp) && /"6:00 pm \u2013 9:30 pm"/.test(tp) && /"The Innovation Hub, Kampala"/.test(tp) &&
         /Every character matters/.test(tp) && /no logo, no emblem/.test(tp) &&
+        // Surplus is the fault the probe actually found, so the brief must keep forbidding it by
+        // name and keep stating the count it is forbidding surplus against.
+        /exactly these 4 lines/.test(tp) && /4 lines and no other text whatsoever/.test(tp) &&
+        /Do not set any line twice/.test(tp) && /sign-off/.test(tp) &&
         HARD_COPY.headline.includes('&'),
       'the probes ask for exactly what they are testing'
     );

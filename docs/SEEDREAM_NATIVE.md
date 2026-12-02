@@ -45,16 +45,68 @@ Both run against a poster that already exists, and together they cost less than 
 **The logos** (`POST /api/design/tasks/:id/posters/:ref/probe/logos`, about 6 cents). Takes the
 design as it was drawn, with its marker words still on it — which is exactly what the proposed
 pipeline would hand over — and asks the model to put the real logos where the markers are. Each mark
-that comes back is then measured against the file it was meant to be: a normalised cross-correlation
-searched over scale and position, so the answer is about shape and ignores brightness. Above 0.9 the
-shapes are the same; below 0.7 they plainly differ. Both the mark and the real file are saved at the
-same size, because for a logo the eye is the judgement that counts and the number is the evidence.
+that comes back is then read against the file it was meant to be by a model that is shown both: it
+describes what is in the crop first, letter by letter where there is a wordmark, and only then says
+whether it is the same mark and what is wrong with it. Both pictures are saved at a size worth
+looking at, because for a logo the eye is finally the judgement that counts.
+
+Every run carries a **control**: one crop paired with a logo it is not. A model asked whether two
+pictures match will tend to say yes, so a run whose control comes back anything but "different" has
+measured the judge and not the poster, and its other answers should be thrown out.
+
+This replaced a normalised cross-correlation, after four versions of it — brightness, edges, a search
+over scale and position, alignment on connected components — each passed their synthetic cases and
+then scored two plainly-correct marks at about zero. The fault was not in any one version. A mark
+redrawn from a reference differs at every pixel while being the same mark, and the one thing that
+would prove it is *not* the same mark, a broken letter in a wordmark, moves almost no pixels at all:
+the measure was insensitive to what mattered and dominated by what did not. The correlation is still
+computed and reported under `pixels`, because it costs nothing and `covered` still tells us whether
+anything was placed at all, but it no longer carries a verdict. Reading costs a fraction of a cent
+per mark, which is less than the arithmetic cost to get wrong.
 
 **The words** (`POST /api/design/tasks/:id/probe/text`, 3 cents each). Draws a few plain posters from
 copy that is hard in the ways a club's poster is hard — a date whose digits must all be right, a time
 with a colon and an en dash, a place name with a comma and two proper nouns, an ampersand. Nothing
 judges the result automatically: reading stylised display type is exactly what is not reliable enough
 to settle this, so the posters are returned to be read and counted.
+
+## What the probes found
+
+**The logos: the idea works.** For 6.6 cents, the model took its own poster plus the two real logo
+files, removed both marker words and placed the marks as a lockup with a divider between them — a
+composition decision nobody asked for — and left the rest of the poster alone. The published
+preservation figure is about regions the model was *not* asked to change, so it was not safe to
+assume it covered a mark being newly placed; on this evidence it largely does.
+
+**The words: it spells what it is given and invents what it isn't.** Six posters, thirty-six
+requested lines, read character by character at full resolution:
+
+· **36 of 36 requested lines were spelled correctly.** Every date digit, every colon and meridiem,
+  the en dash, the comma in the place name, the ampersand. Not one character wrong in any poster.
+  The worry this probe was built to test — that a venue name or a date could not be trusted to drawn
+  type — is not borne out.
+· **Two of six posters added text nobody asked for, and the surplus is where the nonsense is.** One
+  invented a word, "Resperuatly", and set it under the venue. The other set the club's own name
+  twice and misspelled the second copy, "Rotapact". In both the requested lines themselves were
+  perfect; the garbage was entirely in the addition.
+· **One of six had a typographic fault**: the venue line set at two different sizes mid-line.
+· Two of six added small icons despite being told no emblem of any kind.
+
+That asymmetry is the finding, and it is a lucky one. A misspelling *inside* a requested line would
+be close to undetectable automatically — reading stylised display type reliably is exactly the thing
+we said we could not do. Surplus is the opposite: we know precisely which lines were asked for, so
+anything else on the poster is surplus by definition, and a check only has to notice that there is a
+block that matches nothing we asked for. It does not have to read it correctly to know it should not
+be there. And removing it is the same operation the logo probe showed working cleanly — the model
+took the marker words off that poster and disturbed nothing else.
+
+So the shape of the Seedream-native pipeline the probes support is: draw → read the text blocks and
+compare them against the set that was asked for → if there is surplus, one edit round to remove it →
+read again. Two things are still unmeasured and should not be assumed. The brief has since been
+hardened to forbid surplus by name and state the line count (`textPrompt`), which may remove the
+problem at source for nothing — untested. And if it does not, a surplus rate near one in three means
+most posters need a second round, which is about 3 cents and an edit fee each: that is the number
+that decides whether this is cheaper than the current engine, not the first draw alone.
 
 ## What is reusable either way
 
