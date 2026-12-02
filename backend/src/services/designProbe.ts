@@ -49,6 +49,8 @@ export interface LogoProbeResult {
   logos: LogoProbe[];
   cost: number;
   prompt: string;
+  /** Everything but the call that spends, for telling our faults from the model's. */
+  dry?: true;
 }
 
 /** Greyscale raw pixels of a region of an image, for the match. */
@@ -79,21 +81,31 @@ export function logoPrompt(names: string[]): string {
  * it was meant to be, and both are saved at the same size so the numbers can be checked by eye —
  * which for a logo is the judgement that counts.
  */
-export async function probeLogoComposite(doc: SceneDoc, logos: { name: string; role: string; asset: LogoAsset; box: Box }[], userId: Id): Promise<LogoProbeResult> {
+export async function probeLogoComposite(
+  doc: SceneDoc,
+  logos: { name: string; role: string; asset: LogoAsset; box: Box }[],
+  userId: Id,
+  dry = false
+): Promise<LogoProbeResult> {
   if (!doc.conceptUrl) throw new Error('This poster has no design on file to place logos into.');
   if (!logos.length) throw new Error('No logos to place.');
   const design = await loadPicture(doc.conceptUrl).then((p) => p.buffer);
   const files = await Promise.all(logos.map((l) => loadPicture(l.asset.url).then((p) => p.buffer)));
 
   const prompt = logoPrompt(logos.map((l) => l.name));
-  const { image, width, height, cost } = await seedreamPoster({
-    prompt,
-    width: doc.background?.width || 1024,
-    height: doc.background?.height || 1280,
-    references: [design, ...files],
-    userId,
-    promptName: 'Probe · logos placed by the designer'
-  });
+  // A dry run does everything but the one call that spends: it fetches the design and the logo
+  // files, measures each mark against itself, and writes out the crops. If that passes, whatever
+  // goes wrong on a real run is the model's end, not ours — which is worth knowing for nothing.
+  const { image, width, height, cost } = dry
+    ? { image: design, width: doc.background?.width || 1024, height: doc.background?.height || 1280, cost: 0 }
+    : await seedreamPoster({
+        prompt,
+        width: doc.background?.width || 1024,
+        height: doc.background?.height || 1280,
+        references: [design, ...files],
+        userId,
+        promptName: 'Probe · logos placed by the designer'
+      });
 
   const out: LogoProbe[] = [];
   for (let i = 0; i < logos.length; i++) {
@@ -132,7 +144,8 @@ export async function probeLogoComposite(doc: SceneDoc, logos: { name: string; r
     afterUrl: await uploadBufferToS3(await sharp(image).jpeg({ quality: 92 }).toBuffer(), 'image/jpeg', 'design-backgrounds'),
     logos: out,
     cost,
-    prompt
+    prompt,
+    dry: dry || undefined
   };
 }
 

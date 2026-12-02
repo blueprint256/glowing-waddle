@@ -547,9 +547,13 @@ router.post('/tasks/:id/posters/:ref/probe/logos', isAuthenticated, canManageTas
     }
     if (!want.length) throw new DesignError(422, 'This poster has no logo slots to place anything in.');
 
-    await assertAllowance(req.user!, 'designs');
-    const result = await probeLogoComposite(doc, want, req.user!._id as Id);
-    res.json({ success: true, expected: probeCost.logos(want.length), probe: result });
+    const dry = req.body?.dry === true;
+    if (!dry) await assertAllowance(req.user!, 'designs');
+    // A probe exists to be read, so when it fails it says why rather than swallowing the reason.
+    const result = await probeLogoComposite(doc, want, req.user!._id as Id, dry).catch((e: any) => {
+      throw new DesignError(502, `Placing the logos failed: ${String(e?.message || e).slice(0, 400)}`);
+    });
+    res.json({ success: true, expected: dry ? 0 : probeCost.logos(want.length), probe: result });
   } catch (error) {
     fail(res, error, 'Couldn\u2019t place the logos.');
   }
@@ -562,7 +566,9 @@ router.post('/tasks/:id/probe/text', isAuthenticated, canManageTasks, validateMo
     const { probeTextAccuracy, probeCost } = await import('../services/designProbe');
     const count = Math.max(1, Math.min(12, Number(req.body?.count) || 6));
     await assertAllowance(req.user!, 'designs');
-    const result = await probeTextAccuracy(count, 1024, 1280, req.user!._id as Id);
+    const result = await probeTextAccuracy(count, 1024, 1280, req.user!._id as Id).catch((e: any) => {
+      throw new DesignError(502, `Drawing the probe posters failed: ${String(e?.message || e).slice(0, 400)}`);
+    });
     res.json({ success: true, expected: probeCost.text(count), probe: result });
   } catch (error) {
     fail(res, error, 'Couldn\u2019t draw the probe posters.');
