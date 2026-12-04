@@ -530,16 +530,13 @@ router.post('/tasks/:id/posters/:ref/probe/layerize', isAuthenticated, canManage
     const task = await Task.findById(req.params.id);
     if (!task) throw new DesignError(404, 'Post not found');
     const { findDesign } = await import('../services/designEdits');
-    const { probeLayerize, probeCost } = await import('../services/designProbe');
+    const { posterWords, probeLayerize, probeCost } = await import('../services/designProbe');
     const { design } = findDesign(task as any, String(req.params.ref));
     const doc = design.doc as any;
 
-    // What the plate is supposed to come back without: every word the design set on it.
-    const expected: string[] = ((doc?.scene?.layers || []) as any[])
-      .filter((l) => l?.type === 'text' && typeof l.text === 'string' && l.text.trim())
-      .flatMap((l) => String(l.text).split(/\n+/))
-      .map((t) => t.trim())
-      .filter(Boolean);
+    // What the plate is supposed to come back without: every word the design set on it. These live
+    // in the document's text, not on the scene's layers, which carry only geometry.
+    const expected = posterWords(doc);
     if (!expected.length) throw new DesignError(422, 'This poster has no words on file to check the plate against.');
 
     const maxImages = Math.max(2, Math.min(12, Number(req.body?.maxImages) || 6));

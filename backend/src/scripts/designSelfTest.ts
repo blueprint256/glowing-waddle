@@ -31,6 +31,7 @@ import { boxPixels, inkFromPixels } from '../design/inkColour';
 import { coverage, matchLogo, matchVerdict, ncc, resampleTo, type Grey } from '../design/logoMatch';
 import { readJudgement } from '../services/logoJudge';
 import { sameLine } from '../services/textRead';
+import { posterWords } from '../services/designProbe';
 import { seedreamLayerizeRate, seedreamRate } from '../services/falService';
 import { HARD_COPY, logoPrompt, textPrompt } from '../services/designProbe';
 import { BROKEN, brokenIssues, isBroken } from '../design/checks';
@@ -954,6 +955,28 @@ async function main() {
         !sameLine('Rotaract Club of Kampala East', 'Rotapact Club of Kampala East') &&
         !sameLine('RSVP by 11 December', 'RSVP by 12 December'),
       'a line read off a plate matches our words through case and punctuation, but not through a changed letter or digit'
+    );
+
+    // The words a plate must come back without are the document's, not the scene's: the layers hold
+    // geometry and no text at all, which the first run of this probe discovered the slow way.
+    const words = posterWords({
+      text: {
+        eyebrow: 'Rotaract Kampala East',
+        headline: 'Night of a Thousand\nLanterns',
+        subhead: '',
+        details: [{ kind: 'date', text: '7 February 2027' }, { kind: 'place', text: 'The Terrace, Serena Hotel Kampala' }],
+        cta: 'RSVP by 30 January',
+        badge: { top: 'SAT', main: '7', bottom: 'FEB' },
+        hashtag: 'Rotaract Kampala East'
+      }
+    } as any);
+    check(
+      words.includes('Night of a Thousand') && words.includes('Lanterns') &&
+        words.includes('7 February 2027') && words.includes('RSVP by 30 January') &&
+        words.includes('SAT') && !words.some((w) => !w.trim()) &&
+        // Set twice on the poster, still one line to look for.
+        words.filter((w) => w === 'Rotaract Kampala East').length === 1,
+      `a poster's words are gathered from its document, split by line and deduplicated (${words.length} here)`
     );
 
     // And what the probes ask for, so neither can quietly stop asking for the thing being tested.

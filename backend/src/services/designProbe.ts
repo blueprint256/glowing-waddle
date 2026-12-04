@@ -301,6 +301,31 @@ export const probeCost = {
 
 // --------------------------------------------------------------- can Seedream replace Ideogram?
 
+/**
+ * Every line of type the poster sets, which is the list a plate is supposed to come back without.
+ *
+ * It reads the document's words rather than the scene's layers, because the layers carry geometry
+ * and the words live in `doc.text`. Multi-line fields are split, since a plate check compares one
+ * read line against one written line, and a headline that was set over three lines comes back off
+ * the picture as three.
+ */
+export function posterWords(doc: SceneDoc): string[] {
+  const t: any = (doc as any)?.text || {};
+  const out: string[] = [];
+  const add = (v: unknown) => {
+    for (const piece of String(v ?? '').split(/\n+/)) {
+      const line = piece.trim();
+      if (line) out.push(line);
+    }
+  };
+  for (const k of ['eyebrow', 'headline', 'subhead', 'body', 'cta', 'footnote', 'hashtag', 'sponsorsTitle', 'personLabel', 'personName', 'personRole', 'social', 'web']) add(t[k]);
+  for (const d of Array.isArray(t.details) ? t.details : []) add(d?.text);
+  for (const st of Array.isArray(t.stats) ? t.stats : []) { add(st?.value); add(st?.label); }
+  if (t.badge) { add(t.badge.top); add(t.badge.main); add(t.badge.bottom); }
+  // A line set twice on the poster is still one line to look for.
+  return Array.from(new Set(out));
+}
+
 /** One element Seedream pulled out, as the probe reports it. */
 export interface LayerReport {
   index: number;
