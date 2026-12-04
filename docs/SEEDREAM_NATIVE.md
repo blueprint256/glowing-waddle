@@ -207,3 +207,25 @@ instruction to keep price, deadline and dress code is in the brief and did not w
 immaculate spacing, nothing decorative" and produced a full-bleed photographic poster. A good one,
 but not the thing asked for. That bears directly on how much creative control the vocabulary
 actually has, and it should be measured rather than assumed before more axes are added to it.
+
+## Swapping the picture: it works, and it does more than it was told
+
+One finished poster, one portrait handed over, 8.4 cents. Every word survived: nothing lost, nothing
+gained, same wording, same places, same colours, same lettering, logo untouched. On the words alone
+this is the cleanest result any probe here has produced.
+
+What it actually did is more interesting than what it was asked. It was told to replace the
+photograph with the person. It did not paste her over the picture: it **put her into the scene** —
+seated at the terrace table, lit by the lanterns above her, the three standing figures taken out,
+her green blazer and gold necklace carried across and relit for the warm light. That is the better
+reading of the intent, and nobody asked for it.
+
+The caveat is the one that matters for a real guest of honour. The face in the poster is the same
+person, but it is **re-rendered, not reproduced**: a different pose, different lighting, a likeness
+rather than the photograph. At the size she occupies here — about 130 pixels across in a 1024-wide
+poster — that passes easily and looks like a photograph of her taken that evening. It is not safe to
+assume it holds at centrepiece scale, and it is not the same thing as her own photograph. For a
+named person whose face the audience knows, the honest options are to test this at the size they
+will actually appear, or to composite their real cut-out and let the model build the scene around
+it; what this probe shows is that the second step — building a scene around a supplied person — is
+something the model does willingly and well.
