@@ -531,6 +531,67 @@ router.delete('/brand-kit/fonts/:fontId', isAuthenticated, canManageTasks, async
  * same monthly allowance, and each one says what it will cost before it is asked to spend it.
  */
 /**
+ * A poster made the native way, end to end, for comparison against the engine beside it.
+ *
+ * The three stages have each been measured on their own and never as a chain, which is the only way
+ * to learn what the whole thing produces: whether the surplus the text probe found on plain posters
+ * also appears under a real brief, whether the logos place in a live run as they did in a probe,
+ * and whether what comes out stands next to what the current engine makes.
+ *
+ * It runs in the request rather than as a job, because it exists to be watched: two model calls,
+ * sometimes three, and every one of them reported.
+ */
+router.post('/tasks/:id/native', isAuthenticated, canManageTasks, validateMongoId('id'), checkTaskOwnership, async (req: Request, res: Response) => {
+  try {
+    await assertAllowance(req.user!, 'designs');
+    const task = await Task.findById(req.params.id);
+    if (!task) throw new DesignError(404, 'Post not found');
+    const { nativePoster } = await import('../services/designNative');
+    const { anthropicKey, preparePhotos } = await import('../services/designPipeline');
+    const { brandVoice, engineKit, loadBrandKit, upgradeKitLogos } = await import('../services/designBrand');
+    const { logUsage } = await import('../services/designPipeline');
+
+    const brief = str(req.body?.brief) || task.description || '';
+    if (!brief.trim()) throw new DesignError(400, 'Say what the poster is about first.');
+    const kitDoc = await loadBrandKit(task.ownerId);
+    await upgradeKitLogos(kitDoc);
+    const kit = engineKit(kitDoc);
+    const photoUrls = strList(req.body?.photoUrls, 2);
+    const photos = await preparePhotos(photoUrls);
+    const sponsors = strList(req.body?.partnerIds, 4)
+      .map((id) => (kitDoc.partners || []).find((p: any) => p.id === id))
+      .filter(Boolean)
+      .map((p: any) => ({ name: p.name, logo: p.logo }));
+
+    const userId = req.user!._id as Id;
+    const result = await nativePoster({
+      brief,
+      caption: task.content || '',
+      kit,
+      format: 'portrait',
+      photos: photos.map((p: any) => ({ slot: p.slot, buffer: p.buffer, description: p.description })),
+      sponsors: sponsors as any,
+      campaignLogoIds: [],
+      voice: await brandVoice(task.ownerId),
+      count: 1,
+      inventPhoto: req.body?.aiPhoto === true && !photos.length,
+      note: str(req.body?.note) || undefined,
+      apiKey: await anthropicKey(),
+      userId,
+      today: new Date(),
+      log: (name, model, usage, c, ms, ok = true, err) => logUsage(userId, name, model, usage, c, ms, ok, err)
+    } as any).catch((e: any) => {
+      throw new DesignError(502, `The native run failed: ${String(e?.message || e).slice(0, 400)}`);
+    });
+    res.json({ success: true, native: result });
+  } catch (error) {
+    if (error instanceof DesignError || error instanceof AIError) return fail(res, error, 'Couldn\u2019t make the poster.');
+    console.error('native', error);
+    return res.status(500).json({ success: false, message: `Couldn\u2019t make the poster: ${String((error as any)?.message || error).slice(0, 400)}` });
+  }
+});
+
+/**
  * Takes a poster this account already paid for apart with Seedream's own layer decomposition, to
  * find out whether it could stand in for Ideogram's layerize in the engine.
  *

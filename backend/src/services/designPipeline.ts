@@ -70,7 +70,7 @@ export async function logUsage(userId: Id, promptName: string, model: string, us
   }
 }
 
-async function anthropicKey(): Promise<string | null> {
+export async function anthropicKey(): Promise<string | null> {
   try {
     return await getProviderKey('anthropic');
   } catch {

@@ -33,6 +33,7 @@ import { readJudgement } from '../services/logoJudge';
 import { foundAcross, partOfOurs, sameLine } from '../services/textRead';
 import { posterWords } from '../services/designProbe';
 import { detailCount } from '../services/designPoster';
+import { copyLines, removalPrompt } from '../services/designNative';
 import { seedreamLayerizeRate, seedreamRate } from '../services/falService';
 import { HARD_COPY, logoPrompt, textPrompt } from '../services/designProbe';
 import { BROKEN, brokenIssues, isBroken } from '../design/checks';
@@ -996,6 +997,26 @@ async function main() {
     check(
       detailCount(galaBrief) >= 6 && detailCount(proseBrief) <= 3 && detailCount('') === 2,
       `a brief that lists its facts gets a line for each (${detailCount(galaBrief)} here), one written as prose does not (${detailCount(proseBrief)})`
+    );
+
+    // The native chain judges the finished poster against this list, so a line missing from it is a
+    // line nobody will notice is missing, and a stray asterisk here becomes a false surplus there.
+    const lines = copyLines({
+      eyebrow: 'Rotaract Kampala East',
+      headline: 'Night\nof a *Thousand*\n*Lanterns*',
+      subhead: 'Dinner, live music and an auction.',
+      details: [{ kind: 'date', text: '7 February 2027' }, { kind: 'info', text: 'Tickets 150,000 UGX' }],
+      cta: 'RSVP by 30 January'
+    } as any);
+    check(
+      lines.includes('of a Thousand') && lines.includes('Lanterns') && lines.includes('Tickets 150,000 UGX') &&
+        !lines.some((l) => l.includes("*")) && lines.length === 8,
+      `the words a native poster is judged against are gathered from the copy, stars stripped (${lines.length} lines)`
+    );
+    const rm = removalPrompt(['Resperuatly', 'Rotapact Club of Kampala East']);
+    check(
+      rm.includes('"Resperuatly"') && rm.includes('"Rotapact Club of Kampala East"') && /only these/.test(rm) && /Change nothing else/.test(rm),
+      'a removal names the words to take off one by one, rather than asking the model to decide what belongs'
     );
 
     // The words a plate must come back without are the document's, not the scene's: the layers hold

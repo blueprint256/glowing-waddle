@@ -130,7 +130,7 @@ export async function posterCopy(input: PosterInput): Promise<DesignText> {
 }
 
 /** The references Seedream redraws from, in the order they matter. */
-async function references(input: PosterInput): Promise<Buffer[]> {
+export async function references(input: PosterInput): Promise<Buffer[]> {
   // Two photographs at most. References are charged for one by one and they compete with each
   // other: a model given ten images honours none of them.
   const photos = input.photos.slice(0, 2);

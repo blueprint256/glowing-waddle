@@ -159,3 +159,27 @@ now say 3 cents up to about 2.6 megapixels, above which the edit page says 5.25 
 layerize page says 4.05 cents — the two pages disagree with each other and both disagree with us.
 Nothing is mis-billed today, because a 1024x1280 poster is 1.31 megapixels and lands in the 3-cent
 tier whichever boundary is right, but the figure is wrong and would bite on any larger format.
+
+## The chain, built
+
+`backend/src/services/designNative.ts` runs the three stages end to end, reachable at
+`POST /api/design/tasks/:id/native`. It reuses the engine beside it wherever that engine was never
+the problem: the same copywriter, the same six-axis direction, the same `posterPrompt` — which
+already sets the real words *and* marks the logo positions with marker words, so stage 1 needed no
+new prompt at all. What it drops is the middle: no type measurement, no scene model, no line-break
+lock, no role assignment, no colour reading, no headless render. The design keeps the type it drew.
+
+Then the real logos go in, using the prompt the logo probe measured at 6.6 cents. Then the finished
+poster is read back and compared with the lines the copy asked for, and anything else on it is
+surplus by definition. A marker word the placement failed to remove is reported as itself rather
+than as a mystery line.
+
+Surplus gets **one** removal round, naming the offending words one by one rather than asking the
+model to decide what belongs — the whole point of having read the poster first is that we can say
+precisely which words to take. A second round would be a model arguing with itself over a poster
+that is already mostly right, and every round is another chance to disturb it. The round is kept
+only if it helped: one that takes a line off and loses two of ours has made the poster worse, and
+the poster before it is still there to fall back to.
+
+Roughly 3 cents to draw, 6.6 to place, a fraction of a cent to read, 3 more only if something has to
+come off — about what one run of the current engine costs, with Ideogram's nine cents gone.
