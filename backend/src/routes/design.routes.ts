@@ -517,6 +517,45 @@ router.delete('/brand-kit/fonts/:fontId', isAuthenticated, canManageTasks, async
  * They spend money, so they sit behind the same gate as designing a poster and count against the
  * same monthly allowance, and each one says what it will cost before it is asked to spend it.
  */
+/**
+ * Takes a poster this account already paid for apart with Seedream's own layer decomposition, to
+ * find out whether it could stand in for Ideogram's layerize in the engine.
+ *
+ * `maxImages` is the cost dial and is quoted at its ceiling before anything is spent, because this
+ * endpoint bills per picture it hands back — the base plate included — and the vendor's own default
+ * of thirty would be most of a dollar a call.
+ */
+router.post('/tasks/:id/posters/:ref/probe/layerize', isAuthenticated, canManageTasks, validateMongoId('id'), checkTaskOwnership, async (req: Request, res: Response) => {
+  try {
+    const task = await Task.findById(req.params.id);
+    if (!task) throw new DesignError(404, 'Post not found');
+    const { findDesign } = await import('../services/designEdits');
+    const { probeLayerize, probeCost } = await import('../services/designProbe');
+    const { design } = findDesign(task as any, String(req.params.ref));
+    const doc = design.doc as any;
+
+    // What the plate is supposed to come back without: every word the design set on it.
+    const expected: string[] = ((doc?.scene?.layers || []) as any[])
+      .filter((l) => l?.type === 'text' && typeof l.text === 'string' && l.text.trim())
+      .flatMap((l) => String(l.text).split(/\n+/))
+      .map((t) => t.trim())
+      .filter(Boolean);
+    if (!expected.length) throw new DesignError(422, 'This poster has no words on file to check the plate against.');
+
+    const maxImages = Math.max(2, Math.min(12, Number(req.body?.maxImages) || 6));
+    const prompt = typeof req.body?.prompt === 'string' ? req.body.prompt : undefined;
+    await assertAllowance(req.user!, 'designs');
+    const result = await probeLayerize(doc, expected, req.user!._id as Id, { maxImages, prompt }).catch((e: any) => {
+      throw new DesignError(502, `Taking the poster apart failed: ${String(e?.message || e).slice(0, 400)}`);
+    });
+    res.json({ success: true, ceiling: probeCost.layerize(maxImages), expected, probe: result });
+  } catch (error) {
+    if (error instanceof DesignError || error instanceof AIError) return fail(res, error, 'Couldn\u2019t take the poster apart.');
+    console.error('probe/layerize', error);
+    return res.status(500).json({ success: false, message: `Couldn\u2019t take the poster apart: ${String((error as any)?.message || error).slice(0, 400)}` });
+  }
+});
+
 router.post('/tasks/:id/posters/:ref/probe/logos', isAuthenticated, canManageTasks, validateMongoId('id'), checkTaskOwnership, async (req: Request, res: Response) => {
   // A probe reports whatever went wrong, wherever it went wrong — including while loading its own
   // code or reading the brand kit. A broken import once came back as "couldn't place the logos",

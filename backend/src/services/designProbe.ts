@@ -1,10 +1,11 @@
 import sharp from 'sharp';
 import type mongoose from 'mongoose';
-import { FAL_MODELS, SEEDREAM_INPUT_FEE, seedreamPoster } from './falService';
+import { FAL_MODELS, FAL_PRICES, SEEDREAM_INPUT_FEE, seedreamLayerize, seedreamPoster } from './falService';
 import { uploadBufferToS3 } from '../utils/s3Service';
 import { loadPicture } from './postPicture';
 import { coverage, matchLogo, type Grey } from '../design/logoMatch';
 import { judgeControl, judgeLogo, type LogoJudgement, type LogoVerdict } from './logoJudge';
+import { checkPlate, type PlateCheck } from './textRead';
 import { getProviderKey } from './llmService';
 import { boxPixels } from '../design/inkColour';
 import type { Box, SceneDoc } from '../design/scene';
@@ -291,5 +292,126 @@ export async function probeTextAccuracy(count: number, width: number, height: nu
 export const probeCost = {
   logos: (n: number) => 0.03 + (n + 1) * SEEDREAM_INPUT_FEE,
   text: (n: number) => 0.03 * Math.max(1, Math.min(12, n)),
+  // The worst case, not the likely one: billing is per picture returned, so a decomposition that
+  // finds fewer elements than it was allowed costs less. Quoting the ceiling is the honest way
+  // round, because the one number nobody should be surprised by is the bill.
+  layerize: (maxImages: number) => SEEDREAM_INPUT_FEE + Math.max(2, Math.min(100, maxImages)) * 0.03,
   model: FAL_MODELS.seedreamEdit
 };
+
+// --------------------------------------------------------------- can Seedream replace Ideogram?
+
+/** One element Seedream pulled out, as the probe reports it. */
+export interface LayerReport {
+  index: number;
+  name?: string;
+  description?: string;
+  zIndex?: number;
+  box?: { left: number; top: number; right: number; bottom: number } | null;
+  url: string;
+  /** Present only on text layers: what it read, and the style it reported per run. */
+  text?: {
+    text: string;
+    lines: { box: { left: number; top: number; right: number; bottom: number } | null; runs: { text: string; style: Record<string, unknown> }[] }[];
+    /** Derived, because the OCR has no size field: the height of each line's box, in pixels. */
+    lineHeights: number[];
+  } | null;
+}
+
+export interface LayerizeProbeResult {
+  posterUrl: string;
+  /** The inpainted plate, which is the thing the whole question turns on. */
+  baseUrl?: string;
+  layers: LayerReport[];
+  textLayers: number;
+  /** Whether any of our words are still on the plate, read rather than guessed. */
+  plate?: PlateCheck;
+  /** What it actually cost, billed on pictures returned rather than pictures asked for. */
+  cost: number;
+  readCost: number;
+  /** The same poster through Ideogram costs this, flat, however many blocks it has. */
+  ideogramCost: number;
+  /** The untouched response, because the published field names are thin and may be wrong here. */
+  raw: unknown;
+}
+
+/**
+ * Does Seedream's own layer decomposition do what Ideogram does for the engine today?
+ *
+ * The documents answer the cheap half of this and not the dear half. Billing per returned picture
+ * is stated plainly enough that the arithmetic can be done on paper, and on paper it loses: text is
+ * grouped by block, a poster carries four or five blocks, and five or six pictures at three cents
+ * each beats Ideogram's flat nine only if the decomposition is unusually sparse. What no document
+ * states is whether the base plate comes back free of type. Every vendor page calls it inpainted;
+ * one published run left a button's text baked into it. For us that is not a blemish — our words
+ * would be set over ghost letters — and the block that failed there was button-shaped, which is
+ * what a call to action is.
+ *
+ * So this spends once, on a poster already drawn, and answers three things that cannot be read off
+ * a price list: what the response actually contains, how many pictures a real poster of ours costs,
+ * and whether the plate is clean. The plate is read rather than eyeballed, and the reader is itself
+ * checked against the original poster first — because "found nothing" is both the answer we want
+ * and the answer a blind reader gives.
+ */
+export async function probeLayerize(
+  doc: SceneDoc,
+  expected: string[],
+  userId: Id,
+  opts: { maxImages?: number; prompt?: string } = {}
+): Promise<LayerizeProbeResult> {
+  if (!doc.conceptUrl) throw new Error('This poster has no design on file to take apart.');
+  const poster = await loadPicture(doc.conceptUrl).then((p) => p.buffer);
+
+  const { base, layers, cost, raw } = await seedreamLayerize({
+    image: poster,
+    maxImages: opts.maxImages ?? 6,
+    prompt: opts.prompt,
+    ocr: true,
+    userId,
+    promptName: 'Design · layerize probe'
+  });
+
+  const report: LayerReport[] = [];
+  for (let i = 0; i < layers.length; i++) {
+    const l = layers[i];
+    report.push({
+      index: i + 1,
+      name: l.name,
+      description: l.description,
+      zIndex: l.zIndex,
+      box: l.box,
+      url: l.url,
+      text: l.text
+        ? {
+            text: l.text.text,
+            lines: l.text.lines,
+            // The size the engine needs and the OCR does not give. Box height is not font size —
+            // it moves with whichever ascenders and descenders are in the words — but it is the
+            // only thing here to derive one from, so it is reported raw rather than converted,
+            // and how far it wobbles across lines of equal type is itself part of the answer.
+            lineHeights: l.text.lines.map((ln) => (ln.box ? Math.round(ln.box.bottom - ln.box.top) : 0))
+          }
+        : null
+    });
+  }
+
+  let plate: PlateCheck | undefined;
+  let readCost = 0;
+  const apiKey = await getProviderKey('anthropic').catch(() => null);
+  if (apiKey && base) {
+    plate = await checkPlate({ apiKey, plate: base.image, expected, original: poster, userId }).catch(() => undefined);
+    if (plate) readCost = plate.read.cost + (plate.control?.read.cost ?? 0);
+  }
+
+  return {
+    posterUrl: doc.conceptUrl,
+    baseUrl: base?.url,
+    layers: report,
+    textLayers: report.filter((r) => r.text).length,
+    plate,
+    cost,
+    readCost: Number(readCost.toFixed(5)),
+    ideogramCost: FAL_PRICES[FAL_MODELS.layerize](1),
+    raw
+  };
+}

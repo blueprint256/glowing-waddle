@@ -30,6 +30,8 @@ import { replication, replicationNote } from '../design/replication';
 import { boxPixels, inkFromPixels } from '../design/inkColour';
 import { coverage, matchLogo, matchVerdict, ncc, resampleTo, type Grey } from '../design/logoMatch';
 import { readJudgement } from '../services/logoJudge';
+import { sameLine } from '../services/textRead';
+import { seedreamLayerizeRate, seedreamRate } from '../services/falService';
 import { HARD_COPY, logoPrompt, textPrompt } from '../services/designProbe';
 import { BROKEN, brokenIssues, isBroken } from '../design/checks';
 import { FAL_MODELS, FAL_PRICES, seedreamSize } from '../services/falService';
@@ -931,6 +933,27 @@ async function main() {
         judged.junkFaults.faults.length === 1 && judged.junkFaults.verdict === 'close' &&
         judged.clean.verdict === 'same' && judged.clean.faults.length === 0,
       'a logo reading is taken at no more than its word (an unreadable or self-contradicting "same" is not a pass)'
+    );
+
+    // Seedream bills per output picture by a resolution tier, and the tier here was wrong in both
+    // halves for a while: the step is about 2.6 megapixels, not 1.6. A 1024x1280 poster sits well
+    // inside the cheap tier, which is why nothing was ever mis-billed and why nothing caught it.
+    const poster = (1024 * 1280) / 1e6;
+    check(
+      seedreamRate(poster) === 0.03 && seedreamLayerizeRate(poster) === 0.03 &&
+        seedreamRate(2.0) === 0.03 && seedreamRate(3.0) === 0.0525 &&
+        seedreamLayerizeRate(3.0) === 0.0405,
+      `a Seedream picture is priced by its tier (a ${Math.round(poster * 100) / 100} MP poster is in the cheap one)`
+    );
+
+    // Whether a line survived a plate is a question about the words, not about how they were typed.
+    check(
+      sameLine('RSVP by 11 December', 'rsvp by 11 december') &&
+        sameLine('6:00 pm – 9:30 pm', '6:00 PM - 9:30 PM') &&
+        sameLine('The Innovation Hub, Kampala', 'The Innovation Hub  Kampala') &&
+        !sameLine('Rotaract Club of Kampala East', 'Rotapact Club of Kampala East') &&
+        !sameLine('RSVP by 11 December', 'RSVP by 12 December'),
+      'a line read off a plate matches our words through case and punctuation, but not through a changed letter or digit'
     );
 
     // And what the probes ask for, so neither can quietly stop asking for the thing being tested.

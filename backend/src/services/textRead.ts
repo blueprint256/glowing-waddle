@@ -1,0 +1,143 @@
+import sharp from 'sharp';
+import type mongoose from 'mongoose';
+import { callClaudeTool, DESIGN_MODELS, type ClaudeImage } from '../design/claude';
+import { logUsage } from './designPipeline';
+
+type Id = mongoose.Types.ObjectId;
+
+/**
+ * What text can actually be seen in a picture.
+ *
+ * Two questions in this project reduce to this one. Does the base plate a decomposition hands back
+ * still have type baked into it — because our words would then be set over ghost letters. And has a
+ * drawn poster carried words nobody asked for — the surplus the text probe found on two posters in
+ * six. Both are answered by reading the picture and comparing what comes back with the list we
+ * expect.
+ *
+ * It asks for a transcription rather than a yes or no on purpose. "Is there any text here" invites
+ * a guess and gives nothing to check; a list of lines either matches what we expect or it does not,
+ * and when it is wrong it is wrong in a way we can see.
+ */
+
+export interface TextRead {
+  /** Every line of text visible, verbatim, top to bottom. Empty means a clean picture. */
+  lines: string[];
+  /** The reader's own note: faintness, partial erasure, anything odd. */
+  note: string;
+  cost: number;
+}
+
+const SYSTEM = [
+  'You transcribe the text visible in an image. Nothing else.',
+  '',
+  'Rules:',
+  '· List every piece of text you can see, as a separate line, top to bottom and left to right.',
+  '· Transcribe exactly what is drawn, character for character, including misspellings. Do not',
+  '  correct, complete or tidy anything. A misspelled word is the most useful thing you can report,',
+  '  so copy it as it appears.',
+  '· Include faint, ghosted, half-erased or low-contrast text, and say in the note that it is faint.',
+  '  Half-removed text is the single most important thing to catch here.',
+  '· Letters that are part of a logo or wordmark count as text; describe them in the note as a logo.',
+  '· If there is no text at all, return an empty list. An empty list is a perfectly good answer and',
+  '  you should not invent text to avoid giving one.',
+  '',
+  'Do not describe the picture, the colours or the layout. Only the words.'
+].join('\n');
+
+const TOOL = {
+  name: 'report_text',
+  description: 'Report every piece of text visible in the image.',
+  schema: {
+    type: 'object',
+    properties: {
+      lines: {
+        type: 'array',
+        items: { type: 'string' },
+        description: 'Each line of visible text, verbatim, in reading order. Empty if the image has none.'
+      },
+      note: { type: 'string', description: 'Anything worth knowing: faint or half-erased text, logos, uncertainty. One or two sentences.' }
+    },
+    required: ['lines', 'note']
+  } as Record<string, unknown>
+};
+
+async function look(buffer: Buffer): Promise<ClaudeImage> {
+  // Ghost type is faint by definition, so the picture goes up large and lightly compressed; a
+  // thumbnail would hide exactly the thing this is looking for.
+  const jpeg = await sharp(buffer, { failOn: 'none' })
+    .flatten({ background: '#ffffff' })
+    .resize({ width: 1024, height: 1024, fit: 'inside', withoutEnlargement: true })
+    .jpeg({ quality: 95 })
+    .toBuffer();
+  return { mediaType: 'image/jpeg', base64: jpeg.toString('base64'), label: 'The image:' };
+}
+
+export async function readText(o: { apiKey: string; image: Buffer; userId: Id; promptName?: string }): Promise<TextRead> {
+  const started = Date.now();
+  const name = o.promptName || 'Design · text read';
+  try {
+    const res = await callClaudeTool<{ lines: string[]; note: string }>({
+      apiKey: o.apiKey,
+      model: DESIGN_MODELS.quick,
+      system: SYSTEM,
+      prompt: 'Transcribe every piece of text visible in this image.',
+      images: [await look(o.image)],
+      tool: TOOL,
+      maxTokens: 900
+    });
+    await logUsage(o.userId, name, `anthropic/${res.model}`, res.usage, res.cost, Date.now() - started);
+    const lines = (Array.isArray(res.input.lines) ? res.input.lines : []).map((l) => String(l || '').trim()).filter(Boolean);
+    return { lines, note: String(res.input.note || '').slice(0, 400), cost: res.cost };
+  } catch (error: any) {
+    await logUsage(o.userId, name, `anthropic/${DESIGN_MODELS.quick}`, { input: 0, output: 0 }, 0, Date.now() - started, false, error?.message);
+    throw new Error(`Couldn’t read the text in the picture: ${String(error?.message || error).slice(0, 200)}`);
+  }
+}
+
+/** Loose comparison: case, punctuation and spacing are not what either caller is asking about. */
+export const sameLine = (a: string, b: string): boolean => {
+  const norm = (s: string) => s.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
+  return norm(a) === norm(b);
+};
+
+export interface PlateCheck {
+  /** Lines the reader found on the plate that were supposed to have been taken off it. */
+  ghosts: string[];
+  /** Lines it found that match nothing expected — usually a logo, sometimes a misread. */
+  strangers: string[];
+  clean: boolean;
+  read: TextRead;
+  /** The reader, checked against a picture whose text we already know. */
+  control?: { found: number; of: number; passed: boolean; read: TextRead };
+}
+
+/**
+ * Is this plate clean?
+ *
+ * The control matters more here than anywhere else in the project, because the answer we are hoping
+ * for is "nothing found", and "nothing found" is also exactly what a reader that cannot see returns.
+ * So the same reader is first shown the original poster, where the text is known: if it cannot find
+ * the lines there, its silence about the plate means nothing and the check reports no verdict
+ * rather than a clean one.
+ */
+export async function checkPlate(o: {
+  apiKey: string;
+  plate: Buffer;
+  expected: string[];
+  /** The picture the plate was made from, used to prove the reader can read.*/
+  original?: Buffer;
+  userId: Id;
+}): Promise<PlateCheck> {
+  let control: PlateCheck['control'];
+  if (o.original) {
+    const read = await readText({ apiKey: o.apiKey, image: o.original, userId: o.userId, promptName: 'Design · text read (control)' });
+    const found = o.expected.filter((e) => read.lines.some((l) => sameLine(l, e))).length;
+    // Most, not all: a poster can set a line in a way that defeats any reader, and demanding a
+    // perfect score would throw away a reader that is working well enough to trust about ghosts.
+    control = { found, of: o.expected.length, passed: o.expected.length > 0 && found >= Math.ceil(o.expected.length * 0.75), read };
+  }
+  const read = await readText({ apiKey: o.apiKey, image: o.plate, userId: o.userId, promptName: 'Design · plate check' });
+  const ghosts = read.lines.filter((l) => o.expected.some((e) => sameLine(l, e)));
+  const strangers = read.lines.filter((l) => !o.expected.some((e) => sameLine(l, e)));
+  return { ghosts, strangers, clean: read.lines.length === 0, read, control };
+}
