@@ -1045,6 +1045,23 @@ async function main() {
       'a line of ours the design set over two is ours in both halves'
     );
 
+    // The Rotaract run set "Night of a Thousand Lanterns" over four lines. Two of them are under
+    // six characters, and the character-length floor that used to guard short fragments meant the
+    // chain called the top half of its own headline surplus and asked for it to be erased. The
+    // discard rule caught it, but only after paying for a round that had to be thrown away.
+    const wrappedHead = surplusIn(
+      { lines: ['Night', 'of a', 'Thousand', 'Lanterns', 'Resperuatly'] },
+      ['Night of a Thousand Lanterns', 'RSVP by 30 January'],
+      ['Rotaract Kampala East']
+    );
+    check(
+      wrappedHead.surplus.length === 1 && wrappedHead.surplus[0] === 'Resperuatly',
+      'a headline broken over four short lines is ours in every piece'
+    );
+    // Words have boundaries, so a word of ours inside a longer invented line is still surplus.
+    const stuffed = surplusIn({ lines: ['Lanterns and fireworks all night'] }, ['Night of a Thousand Lanterns'], []);
+    check(stuffed.surplus.length === 1, 'our words with other words added are not ours');
+
     // The words a plate must come back without are the document's, not the scene's: the layers hold
     // geometry and no text at all, which the first run of this probe discovered the slow way.
     const words = posterWords({

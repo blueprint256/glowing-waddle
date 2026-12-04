@@ -229,3 +229,36 @@ named person whose face the audience knows, the honest options are to test this 
 will actually appear, or to composite their real cut-out and let the model build the scene around
 it; what this probe shows is that the second step — building a scene around a supplied person — is
 something the model does willingly and well.
+
+## The Rotaract run: four marks, and the sponsor problem
+
+First run against a real client's brand kit — Rotaract Club of Kampala East, cranberry signature,
+club logo plus three sponsors. Four marks to place, which is the ordinary case for a club gala and
+the hardest placement asked of it so far. 16.2 cents.
+
+**The design is the best of any run here.** Cut-paper collage, torn edges, two photographs layered
+with real depth, the headline carried across cranberry, gold and royal blue, a left column of
+details ruled in brand colours, the club signature clean at top left. Legibility is far better than
+the dark poster before it, because the type sits on cream panels rather than on photography.
+
+**The sponsors are the problem, and it is not a fidelity problem — it is a size problem.** Bank of
+Africa supplied a lockup 1589 by 212 pixels; it was placed about 72 pixels wide, a reduction of
+more than twenty times. At that size the second line of the lockup is sub-pixel. The reader
+transcribed it as "BACE GROUP" where the file says "BMCE GROUP", and the honest reading is that
+nobody — reader or person — can tell from the poster which it says. For a sponsor that is the one
+thing that must not happen: they are on the poster to be recognised. Whether the mark was faithfully
+reproduced is unanswerable at that size, and unanswerable is not good enough for someone else's
+trademark.
+
+Two things follow. A minimum legible size for a placed mark has to be stated in the placement
+prompt and checked afterwards, against the mark's own proportions rather than a flat number. And
+`judgeLogo` exists and is not wired into the native chain at all — the chain places marks and never
+looks at them.
+
+**One fault of ours, caught by its own safety net.** The design set the headline over four lines,
+"Night" / "of a" / "Thousand" / "Lanterns". Two of those are under six characters, and the
+character-length floor guarding short fragments meant neither matched "Night of a Thousand
+Lanterns", so the chain called the top half of its own headline surplus and asked for it to be
+erased. The removal ran, the discard rule saw it had cost more than it saved, and the poster before
+it stood. Matching is now by runs of words rather than runs of characters, which needs no floor:
+words have their own boundaries.

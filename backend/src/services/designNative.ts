@@ -4,7 +4,7 @@ import { loadPicture } from './postPicture';
 import { seedreamPoster } from './falService';
 import { posterCopy, references, type PosterInput } from './designPoster';
 import { logoPrompt } from './designProbe';
-import { foundAcross, readText, sameLine, words, type TextRead } from './textRead';
+import { foundAcross, partOfOurs, readText, sameLine, wordRun, type TextRead } from './textRead';
 import { getProviderKey } from './llmService';
 import { composeDirection, directionText, posterPrompt, typeBrief, POSTER } from '../design/poster';
 import { brandColors } from '../design/scene';
@@ -110,10 +110,10 @@ const MARKERISH = /^(logo|partner\s*\d*)$/i;
  * The matching is deliberately asymmetric, and the first two live runs each showed why one half of
  * it has to be the way it is.
  *
- * A line is ours when one of our own lines **contains** it: a block the model set over three lines
- * comes back as three, and each piece is ours. The reverse does not hold. A read line that contains
- * one of our lines plus words of its own is not ours — it is our words with something added, which
- * is precisely the fault being looked for.
+ * A line is ours when its words appear, unbroken and in order, inside one of ours: a headline the
+ * design set over four lines comes back as four, and "Night" and "of a" are each a piece of it. The
+ * reverse does not hold. A read line that carries one of our lines plus words of its own is not
+ * ours — it is our words with something added, which is precisely the fault being looked for.
  *
  * Names and lettering inside a mark match **exactly**, and only exactly. The first run was erasing
  * the client's wordmark, so the second guarded the brand's name by containment — and the model
@@ -129,14 +129,7 @@ export function surplusIn(
   names: string[] = []
 ): { surplus: string[]; markers: string[] } {
   const exactly = (l: string, list: string[]) => list.some((x) => sameLine(x, l));
-  const oursOrPartOf = (l: string) => {
-    const a = words(l);
-    if (!a) return true;
-    return copy.some((c) => {
-      const b = words(c);
-      return b === a || (a.length >= 6 && b.includes(a));
-    });
-  };
+  const oursOrPartOf = (l: string) => !wordRun(l).length || partOfOurs(l, copy);
   const markers = read.lines.filter((l) => MARKERISH.test(l.trim()));
   const surplus = read.lines.filter(
     (l) => !MARKERISH.test(l.trim()) && !oursOrPartOf(l) && !exactly(l, names) && !exactly(l, read.logos || [])

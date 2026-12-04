@@ -135,22 +135,41 @@ export function foundAcross(expected: string, lines: string[], maxRun = 5): bool
   return false;
 }
 
+/** The words of a line, in order. */
+export const wordRun = (s: string): string[] => words(s).split(' ').filter(Boolean);
+
+/** Does this run of words appear, unbroken and in order, inside that one? */
+export function runInside(needle: string[], hay: string[]): boolean {
+  if (!needle.length || needle.length > hay.length) return false;
+  for (let i = 0; i + needle.length <= hay.length; i++) {
+    let hit = true;
+    for (let j = 0; j < needle.length; j++) {
+      if (hay[i + j] !== needle[j]) { hit = false; break; }
+    }
+    if (hit) return true;
+  }
+  return false;
+}
+
 /**
- * Is this line off the plate one of ours?
+ * Is this line one of ours, whole or in part?
  *
- * Looser than equality, and deliberately so. A plate that kept "Dinner, live music and an" has kept
- * our words, and demanding the whole sentence back would have let exactly that through — the fault
- * this is meant to catch is a block half erased, which by its nature comes back in pieces. Short
- * fragments fall back to equality, because three or four characters turn up inside anything.
+ * Matched as a run of words, not as a run of characters. The character version carried a floor —
+ * fragments under six characters had to match a whole line outright — to stop three or four letters
+ * turning up inside anything. That floor broke on the first poster whose headline was set over four
+ * lines: "Night" and "of a" are both under six characters, neither matched "Night of a Thousand
+ * Lanterns" outright, and the chain declared the top half of its own headline surplus and asked for
+ * it to be erased. Words have their own boundaries, so no floor is needed: "night" is the first
+ * word of that headline, "of a" is the next two in order, and "Resperuatly" is no part of anything.
+ *
+ * It also stays one-directional. A line of ours containing the read line means the design broke our
+ * line up, which is normal. The read line containing ours means something was added to our words,
+ * which is the fault being looked for.
  */
 export function partOfOurs(line: string, expected: string[]): boolean {
-  const a = words(line);
-  if (!a) return false;
-  if (a.length < 6) return expected.some((e) => words(e) === a);
-  return expected.some((e) => {
-    const b = words(e);
-    return b.length >= 6 && (b.includes(a) || a.includes(b));
-  });
+  const needle = wordRun(line);
+  if (!needle.length) return false;
+  return expected.some((e) => runInside(needle, wordRun(e)));
 }
 
 export interface PlateCheck {
