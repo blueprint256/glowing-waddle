@@ -94,7 +94,11 @@ export function copyPrompt(a: CopyAsk): string {
     a.caption ? `The post's own caption, for context only — don't copy it onto the poster: ${a.caption.slice(0, 400)}` : '',
     a.tone ? `Tone: ${a.tone}.` : '',
     `Today is ${when}; a weekday named in the brief that doesn't match its date is the brief's error, so use the date and leave the weekday off.`,
-    `Give at most ${Math.max(1, a.details)} detail line${a.details === 1 ? '' : 's'}, and fewer if the brief holds fewer facts.`
+    `Give at most ${Math.max(1, a.details)} detail line${a.details === 1 ? '' : 's'}, and fewer if the brief holds fewer facts.`,
+    // Which facts to keep when they will not all fit. Left unsaid, a writer trims by order or by
+    // length and drops a ticket price as readily as a dress code; the reader can do without one of
+    // those and not the other.
+    'A fact the reader needs in order to act — what it costs, how to book, a deadline, where to reply — stays on the poster. Drop the ones they could do without first, and never invent one that is not in the brief.'
   ]
     .filter(Boolean)
     .join('\n');

@@ -32,6 +32,7 @@ import { coverage, matchLogo, matchVerdict, ncc, resampleTo, type Grey } from '.
 import { readJudgement } from '../services/logoJudge';
 import { foundAcross, partOfOurs, sameLine } from '../services/textRead';
 import { posterWords } from '../services/designProbe';
+import { detailCount } from '../services/designPoster';
 import { seedreamLayerizeRate, seedreamRate } from '../services/falService';
 import { HARD_COPY, logoPrompt, textPrompt } from '../services/designProbe';
 import { BROKEN, brokenIssues, isBroken } from '../design/checks';
@@ -976,6 +977,25 @@ async function main() {
         // Too short to judge by containment: it must match outright or not at all.
         !partOfOurs('an', ours),
       'a fragment of our words left on a plate is still a ghost'
+    );
+
+    // The gala brief that lost its ticket prices, and a brief written as one paragraph. The first
+    // must now be allowed the facts it carries; the second must not be pushed to invent any.
+    const galaBrief = [
+      'A charity gala poster for the Rotaract Club of Kampala East: an evening of dinner, live music and an auction.',
+      'Warm night-time atmosphere, paper lanterns above a long outdoor table, deep indigo and ember tones.',
+      '',
+      'Saturday 7 February 2027',
+      '6:30 pm, carriages at midnight',
+      'The Terrace, Serena Hotel Kampala',
+      'Black tie with a touch of gold',
+      'Tickets 150,000 UGX, tables of ten 1,350,000 UGX',
+      'RSVP by 30 January'
+    ].join('\n');
+    const proseBrief = 'Join us for a coffee morning at the hub on Saturday 18 December at 6pm. Everyone is welcome and there is cake.';
+    check(
+      detailCount(galaBrief) >= 6 && detailCount(proseBrief) <= 3 && detailCount('') === 2,
+      `a brief that lists its facts gets a line for each (${detailCount(galaBrief)} here), one written as prose does not (${detailCount(proseBrief)})`
     );
 
     // The words a plate must come back without are the document's, not the scene's: the layers hold

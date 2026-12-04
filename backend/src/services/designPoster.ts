@@ -66,10 +66,30 @@ export interface PosterOption {
   brandFonts: number | null;
 }
 
-/** How much of the brief's own detail to put on the poster. */
-const detailCount = (brief: string): number => {
+/**
+ * As many detail lines as the brief has facts, within what a poster can hold.
+ *
+ * This was a hard ceiling of three, counted by a pattern that matched only dates and times. A gala
+ * brief carrying a date, a time, a venue, a dress code, two ticket prices and an address to reply
+ * to scored three, so the writer was told to give three, and it dropped the dress code and both
+ * prices. A poster for a ticketed event with no ticket price on it is not a poster, and nothing
+ * downstream was at fault: the number was decided here, before a word was written.
+ *
+ * So the count now follows the brief's own shape. People put the facts of an event one to a line,
+ * under whatever prose they wrote about the look of it, and those lines are what this counts: short
+ * ones that do not end as a sentence does. A brief written as a single paragraph has none, and
+ * falls back to the old pattern. The ceiling stands, because `details` is one layer set at one size
+ * and a poster that lists ten things is a flyer, but at six rather than three it no longer throws
+ * away facts the reader needs to act on.
+ */
+const DETAIL_CEILING = 6;
+export const detailCount = (brief: string): number => {
   const hits = (brief.match(/\b(date|time|venue|place|where|when)\s*:|\b(mon|tues|wednes|thurs|fri|satur|sun)day\b|\d{1,2}(:\d{2})?\s*(am|pm)|\b\d{1,2}\s+(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)/gim) || []).length;
-  return Math.max(1, Math.min(3, hits || 2));
+  const listed = brief
+    .split(/\n/)
+    .map((l) => l.trim())
+    .filter((l) => l.length >= 3 && l.length <= 90 && !/[.?!]$/.test(l)).length;
+  return Math.max(2, Math.min(DETAIL_CEILING, Math.max(hits, listed)));
 };
 
 /**
