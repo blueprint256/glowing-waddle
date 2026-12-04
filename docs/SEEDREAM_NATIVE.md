@@ -183,3 +183,27 @@ the poster before it is still there to fall back to.
 
 Roughly 3 cents to draw, 6.6 to place, a fraction of a cent to read, 3 more only if something has to
 come off — about what one run of the current engine costs, with Ideogram's nine cents gone.
+
+## Known faults, parked
+
+Recorded from the first clean native run (8.4 cents, two calls, no removal round, logo intact) so
+they are not rediscovered later. None is being fixed yet.
+
+**Legibility is unchecked, and it showed.** The subhead was set grey on a dark photograph and is
+close to invisible; the details block sits small and white over a busy part of the image; the logo
+is dark terracotta on dark wood. This is the real cost of the architecture and it was understated
+when it was argued for. The engine beside it runs seventeen checks — contrast, overflow, overlap,
+text-covered, clear space — every one of which depends on having set the type ourselves. The native
+chain runs one: is the text there. Surplus was one fault of seventeen, and we replaced the suite
+with a presence test. Putting legibility back means reading contrast off the finished picture
+rather than off a scene we built, which is the measurement already solved once in `inkColour.ts`.
+
+**The writer still drops the facts that matter.** With room for six detail lines it used four, and
+spent them on the club name, the date, the time and the venue — no ticket price, no dress code. The
+cap that forced this is fixed; the judgement about what a reader needs in order to act is not. The
+instruction to keep price, deadline and dress code is in the brief and did not win.
+
+**The direction is treated as a suggestion.** The run drew "Swiss international style — a hard grid,
+immaculate spacing, nothing decorative" and produced a full-bleed photographic poster. A good one,
+but not the thing asked for. That bears directly on how much creative control the vocabulary
+actually has, and it should be measured rather than assumed before more axes are added to it.
