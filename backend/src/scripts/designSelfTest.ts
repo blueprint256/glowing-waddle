@@ -33,7 +33,7 @@ import { readJudgement } from '../services/logoJudge';
 import { foundAcross, partOfOurs, sameLine } from '../services/textRead';
 import { posterWords } from '../services/designProbe';
 import { detailCount } from '../services/designPoster';
-import { copyLines, removalPrompt } from '../services/designNative';
+import { copyLines, removalPrompt, surplusIn } from '../services/designNative';
 import { seedreamLayerizeRate, seedreamRate } from '../services/falService';
 import { HARD_COPY, logoPrompt, textPrompt } from '../services/designProbe';
 import { BROKEN, brokenIssues, isBroken } from '../design/checks';
@@ -1017,6 +1017,30 @@ async function main() {
     check(
       rm.includes('"Resperuatly"') && rm.includes('"Rotapact Club of Kampala East"') && /only these/.test(rm) && /Change nothing else/.test(rm),
       'a removal names the words to take off one by one, rather than asking the model to decide what belongs'
+    );
+
+    // The first live run of the native chain read "Claude" off the logo it had just placed, found
+    // no line of copy saying it, called it surplus and asked the model to erase it. A chain that
+    // takes part of a trademark off is worse than one that leaves a stray word standing.
+    const ourWords = ['Night of a Thousand Lanterns', 'RSVP by 30 January', 'Claude'];
+    const seen = {
+      lines: ['Night of a Thousand Lanterns', 'RSVP by 30 January', 'Claude', 'Resperuatly', 'LOGO'],
+      logos: ['Claude']
+    };
+    const found = surplusIn(seen, ourWords);
+    check(
+      !found.surplus.includes('Claude') &&
+        found.surplus.includes('Resperuatly') &&
+        // A marker the placement should have taken off is surplus by definition, and named as one.
+        found.surplus.includes('LOGO') && found.markers.includes('LOGO') &&
+        !found.surplus.includes('Night of a Thousand Lanterns'),
+      'lettering inside a logo is never surplus, but a leftover marker word is'
+    );
+    // And with no flag from the reader at all, the brand's own name is still protected by name.
+    const blind = surplusIn({ lines: ['Claude', 'Resperuatly'] }, ourWords);
+    check(
+      !blind.surplus.includes('Claude') && blind.surplus.includes('Resperuatly'),
+      'the brand\u2019s own name survives even when the reader does not say it is a logo'
     );
 
     // The words a plate must come back without are the document's, not the scene's: the layers hold

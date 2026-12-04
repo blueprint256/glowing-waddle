@@ -22,6 +22,15 @@ type Id = mongoose.Types.ObjectId;
 export interface TextRead {
   /** Every line of text visible, verbatim, top to bottom. Empty means a clean picture. */
   lines: string[];
+  /**
+   * The lines that are lettering inside a logo or wordmark rather than type set on the page.
+   *
+   * These are still text and still listed above, but they are not ours to add or remove: a brand's
+   * own name is part of its mark. Without this the first native run read "Claude" off the logo that
+   * had just been placed, called it surplus because no line of our copy said it, and asked the
+   * model to erase it.
+   */
+  logos: string[];
   /** The reader's own note: faintness, partial erasure, anything odd. */
   note: string;
   cost: number;
@@ -37,7 +46,9 @@ const SYSTEM = [
   '  so copy it as it appears.',
   '· Include faint, ghosted, half-erased or low-contrast text, and say in the note that it is faint.',
   '  Half-removed text is the single most important thing to catch here.',
-  '· Letters that are part of a logo or wordmark count as text; describe them in the note as a logo.',
+  '· Letters that are part of a logo or wordmark count as text and go in the list, but also name them',
+  '  in logoLines, exactly as you wrote them. A brand name set inside its own mark is lettering, not',
+  '  a line of copy, and the difference matters.',
   '· If there is no text at all, return an empty list. An empty list is a perfectly good answer and',
   '  you should not invent text to avoid giving one.',
   '',
@@ -55,9 +66,14 @@ const TOOL = {
         items: { type: 'string' },
         description: 'Each line of visible text, verbatim, in reading order. Empty if the image has none.'
       },
-      note: { type: 'string', description: 'Anything worth knowing: faint or half-erased text, logos, uncertainty. One or two sentences.' }
+      logoLines: {
+        type: 'array',
+        items: { type: 'string' },
+        description: 'Those of the lines above that are lettering inside a logo or wordmark rather than type set on the page. Empty if none.'
+      },
+      note: { type: 'string', description: 'Anything worth knowing: faint or half-erased text, uncertainty. One or two sentences.' }
     },
-    required: ['lines', 'note']
+    required: ['lines', 'logoLines', 'note']
   } as Record<string, unknown>
 };
 
@@ -76,7 +92,7 @@ export async function readText(o: { apiKey: string; image: Buffer; userId: Id; p
   const started = Date.now();
   const name = o.promptName || 'Design · text read';
   try {
-    const res = await callClaudeTool<{ lines: string[]; note: string }>({
+    const res = await callClaudeTool<{ lines: string[]; logoLines?: string[]; note: string }>({
       apiKey: o.apiKey,
       model: DESIGN_MODELS.quick,
       system: SYSTEM,
@@ -86,8 +102,8 @@ export async function readText(o: { apiKey: string; image: Buffer; userId: Id; p
       maxTokens: 900
     });
     await logUsage(o.userId, name, `anthropic/${res.model}`, res.usage, res.cost, Date.now() - started);
-    const lines = (Array.isArray(res.input.lines) ? res.input.lines : []).map((l) => String(l || '').trim()).filter(Boolean);
-    return { lines, note: String(res.input.note || '').slice(0, 400), cost: res.cost };
+    const clean = (v: unknown) => (Array.isArray(v) ? v : []).map((l) => String(l || '').trim()).filter(Boolean);
+    return { lines: clean(res.input.lines), logos: clean(res.input.logoLines), note: String(res.input.note || '').slice(0, 400), cost: res.cost };
   } catch (error: any) {
     await logUsage(o.userId, name, `anthropic/${DESIGN_MODELS.quick}`, { input: 0, output: 0 }, 0, Date.now() - started, false, error?.message);
     throw new Error(`Couldn’t read the text in the picture: ${String(error?.message || error).slice(0, 200)}`);

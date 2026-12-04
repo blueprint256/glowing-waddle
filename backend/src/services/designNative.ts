@@ -101,6 +101,29 @@ export function removalPrompt(surplus: string[]): string {
   ].join(' ');
 }
 
+/** A marker word the placement was supposed to take off and did not. */
+const MARKERISH = /^(logo|partner\s*\d*)$/i;
+
+/**
+ * What is on this poster that nobody asked for.
+ *
+ * Three kinds of line are not surplus however little they match the copy. Ours, obviously. A line
+ * the reader judged to be lettering inside a mark, because a brand's own name belongs to its logo
+ * and a chain that erases part of a trademark is worse than one that leaves a stray word. And,
+ * separately, the organisation's and partners' names in any form, as a second guard for when the
+ * reader does not think to flag the mark it is reading.
+ *
+ * Marker words are the exception that is surplus by definition: LOGO and PARTNER 1 were ours to put
+ * there and the placement was meant to take them off, so one still showing is a fault to fix.
+ */
+export function surplusIn(read: { lines: string[]; logos?: string[] }, ours: string[]): { surplus: string[]; markers: string[] } {
+  const marks = read.logos || [];
+  const inMark = (l: string) => marks.some((g) => partOfOurs(l, [g]) || partOfOurs(g, [l]));
+  const markers = read.lines.filter((l) => MARKERISH.test(l.trim()));
+  const surplus = read.lines.filter((l) => !MARKERISH.test(l.trim()) && !partOfOurs(l, ours) && !inMark(l));
+  return { surplus: [...surplus, ...markers], markers };
+}
+
 const saveJpeg = async (image: Buffer): Promise<string> =>
   uploadBufferToS3(await sharp(image).jpeg({ quality: 88 }).toBuffer(), 'image/jpeg', 'design-backgrounds');
 
@@ -172,7 +195,12 @@ export async function nativePoster(input: PosterInput): Promise<NativeResult> {
 
   // 3) Read it back. This is the step that makes the chain safe: each stage is another chance for
   //    the model to add something, and what it adds is where the nonsense has been every time.
+  // What may be on the poster. Not only the copy: a brand's own name belongs to its mark, and the
+  // first run of this chain read "Claude" off the logo that had just been placed, found no line of
+  // copy saying it, called it surplus and asked the model to erase it. A logo is a trademark, and
+  // the one thing this chain must never do is take part of one off.
   const expected = copyLines(copy);
+  const ours = [...expected, input.kit.name, ...marks.map((m) => m.name)].filter(Boolean);
   const apiKey = await getProviderKey('anthropic').catch(() => null);
   let read: TextRead | undefined;
   let surplus: string[] = [];
@@ -185,12 +213,10 @@ export async function nativePoster(input: PosterInput): Promise<NativeResult> {
     readCost += read.cost;
     // A marker word the placement failed to remove is surplus of a kind we can name, so it is
     // reported as itself rather than as a mystery line.
-    const markerish = /^(logo|partner\s*\d*)$/i;
-    surplus = read.lines.filter((l) => !partOfOurs(l, expected) && !markerish.test(l.trim()));
-    const leftovers = read.lines.filter((l) => markerish.test(l.trim()));
-    if (leftovers.length) notes.push(`The logo placement left ${leftovers.length === 1 ? 'a marker word' : 'marker words'} on the poster: ${leftovers.join(', ')}.`);
+    const found = surplusIn(read, ours);
+    surplus = found.surplus;
+    if (found.markers.length) notes.push(`The logo placement left ${found.markers.length === 1 ? 'a marker word' : 'marker words'} on the poster: ${found.markers.join(', ')}.`);
     missing = expected.filter((e) => !foundAcross(e, read!.lines));
-    surplus.push(...leftovers);
 
     // 4) One removal round, and only one. A second would be a model arguing with itself over a
     //    poster that is already mostly right, and every round is another chance to disturb it.
@@ -207,8 +233,7 @@ export async function nativePoster(input: PosterInput): Promise<NativeResult> {
       current = out.image;
       const after = await readText({ apiKey, image: current, userId: input.userId, promptName: 'Native · read after removal' });
       readCost += after.cost;
-      const stillSurplus = (l: string) => markerish.test(l.trim()) || !partOfOurs(l, expected);
-      const left = after.lines.filter(stillSurplus);
+      const left = surplusIn(after, ours).surplus;
       removed = { asked: surplus, left };
       // The removal is kept only if it helped. A round that takes a line off and loses two of ours
       // has made the poster worse, and the poster before it is still there to fall back to.
