@@ -30,7 +30,7 @@ import { replication, replicationNote } from '../design/replication';
 import { boxPixels, inkFromPixels } from '../design/inkColour';
 import { coverage, matchLogo, matchVerdict, ncc, resampleTo, type Grey } from '../design/logoMatch';
 import { readJudgement } from '../services/logoJudge';
-import { sameLine } from '../services/textRead';
+import { foundAcross, partOfOurs, sameLine } from '../services/textRead';
 import { posterWords } from '../services/designProbe';
 import { seedreamLayerizeRate, seedreamRate } from '../services/falService';
 import { HARD_COPY, logoPrompt, textPrompt } from '../services/designProbe';
@@ -955,6 +955,27 @@ async function main() {
         !sameLine('Rotaract Club of Kampala East', 'Rotapact Club of Kampala East') &&
         !sameLine('RSVP by 11 December', 'RSVP by 12 December'),
       'a line read off a plate matches our words through case and punctuation, but not through a changed letter or digit'
+    );
+
+    // Both of these were wrong when the probe first ran against a real poster, and both would have
+    // misled in the direction that matters: one made the control fail a reader that had read
+    // everything, the other would have passed a plate that still carried half a sentence.
+    const drawn = ['Dinner, live music and an', 'auction for clean-water', 'boreholes in Luweero.', 'RSVP by 30 January'];
+    const ours = ['Dinner, live music and an auction for clean-water boreholes in Luweero.', 'RSVP by 30 January', 'Rotaract Kampala East'];
+    check(
+      // One sentence we wrote, set by the design over three lines, is still on the picture.
+      foundAcross('Dinner, live music and an auction for clean-water boreholes in Luweero.', drawn) &&
+        foundAcross('RSVP by 30 January', drawn) &&
+        !foundAcross('RSVP by 11 December', drawn),
+      'a written line counts as found however many lines the design set it over'
+    );
+    check(
+      // A block half erased comes back in pieces, which is the whole fault this looks for.
+      partOfOurs('auction for clean-water', ours) && partOfOurs('RSVP by 30 January', ours) &&
+        !partOfOurs('Tickets 150,000 UGX', ours) &&
+        // Too short to judge by containment: it must match outright or not at all.
+        !partOfOurs('an', ours),
+      'a fragment of our words left on a plate is still a ghost'
     );
 
     // The words a plate must come back without are the document's, not the scene's: the layers hold

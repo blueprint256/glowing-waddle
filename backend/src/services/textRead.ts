@@ -94,11 +94,48 @@ export async function readText(o: { apiKey: string; image: Buffer; userId: Id; p
   }
 }
 
-/** Loose comparison: case, punctuation and spacing are not what either caller is asking about. */
-export const sameLine = (a: string, b: string): boolean => {
-  const norm = (s: string) => s.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
-  return norm(a) === norm(b);
-};
+/** Words only: case, punctuation and spacing are not what either caller is asking about. */
+export const words = (s: string): string => String(s || '').toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
+
+export const sameLine = (a: string, b: string): boolean => words(a) === words(b);
+
+/**
+ * Is this written line on the picture, across however many lines the design set it on?
+ *
+ * A line we wrote and a line the picture shows are not the same unit. The gala poster sets one
+ * sentence — "Dinner, live music and an auction for clean-water boreholes in Luweero." — over three
+ * drawn lines, and comparing one against one found none of them. That made the control report that
+ * the reader had missed three of eleven lines, when the reader had in fact read every one: the
+ * fault was the comparison, and it would have had us disbelieve a verdict that was right.
+ */
+export function foundAcross(expected: string, lines: string[], maxRun = 5): boolean {
+  for (let i = 0; i < lines.length; i++) {
+    let joined = '';
+    for (let n = 0; n < maxRun && i + n < lines.length; n++) {
+      joined = joined ? `${joined} ${lines[i + n]}` : lines[i + n];
+      if (sameLine(joined, expected)) return true;
+    }
+  }
+  return false;
+}
+
+/**
+ * Is this line off the plate one of ours?
+ *
+ * Looser than equality, and deliberately so. A plate that kept "Dinner, live music and an" has kept
+ * our words, and demanding the whole sentence back would have let exactly that through — the fault
+ * this is meant to catch is a block half erased, which by its nature comes back in pieces. Short
+ * fragments fall back to equality, because three or four characters turn up inside anything.
+ */
+export function partOfOurs(line: string, expected: string[]): boolean {
+  const a = words(line);
+  if (!a) return false;
+  if (a.length < 6) return expected.some((e) => words(e) === a);
+  return expected.some((e) => {
+    const b = words(e);
+    return b.length >= 6 && (b.includes(a) || a.includes(b));
+  });
+}
 
 export interface PlateCheck {
   /** Lines the reader found on the plate that were supposed to have been taken off it. */
@@ -131,13 +168,13 @@ export async function checkPlate(o: {
   let control: PlateCheck['control'];
   if (o.original) {
     const read = await readText({ apiKey: o.apiKey, image: o.original, userId: o.userId, promptName: 'Design · text read (control)' });
-    const found = o.expected.filter((e) => read.lines.some((l) => sameLine(l, e))).length;
+    const found = o.expected.filter((e) => foundAcross(e, read.lines)).length;
     // Most, not all: a poster can set a line in a way that defeats any reader, and demanding a
     // perfect score would throw away a reader that is working well enough to trust about ghosts.
     control = { found, of: o.expected.length, passed: o.expected.length > 0 && found >= Math.ceil(o.expected.length * 0.75), read };
   }
   const read = await readText({ apiKey: o.apiKey, image: o.plate, userId: o.userId, promptName: 'Design · plate check' });
-  const ghosts = read.lines.filter((l) => o.expected.some((e) => sameLine(l, e)));
-  const strangers = read.lines.filter((l) => !o.expected.some((e) => sameLine(l, e)));
+  const ghosts = read.lines.filter((l) => partOfOurs(l, o.expected));
+  const strangers = read.lines.filter((l) => !partOfOurs(l, o.expected));
   return { ghosts, strangers, clean: read.lines.length === 0, read, control };
 }
