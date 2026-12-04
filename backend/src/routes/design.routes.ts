@@ -205,6 +205,19 @@ router.post('/tasks/:id/posters/:ref/edit', isAuthenticated, canManageTasks, val
 /** The bundled open-licence font files, so the brand kit screen can show each font. */
 router.use('/font-files', express.static(FONT_DIR, { maxAge: '30d', fallthrough: false, index: false }));
 
+/**
+ * What code this server is actually running.
+ *
+ * Three times in this project a result was read as the model's doing when the real cause was a
+ * server still serving the previous commit, and each time it cost a round of looking in the wrong
+ * place. The marker below is bumped by hand whenever something lands that a caller needs to know is
+ * there, so one cheap call settles it before anything is spent or blamed.
+ */
+router.get('/build', isAuthenticated, async (_req: Request, res: Response) => {
+  const { DESIGN_BUILD } = await import('../services/designProbe');
+  res.json({ success: true, build: DESIGN_BUILD, routes: router.stack.filter((l: any) => l.route).map((l: any) => `${Object.keys(l.route.methods)[0].toUpperCase()} ${l.route.path}`) });
+});
+
 router.get('/catalog', isAuthenticated, async (_req: Request, res: Response) => {
   try {
     res.json({
@@ -536,8 +549,11 @@ router.post('/tasks/:id/posters/:ref/probe/layerize', isAuthenticated, canManage
 
     // What the plate is supposed to come back without: every word the design set on it. These live
     // in the document's text, not on the scene's layers, which carry only geometry.
-    const expected = posterWords(doc);
-    if (!expected.length) throw new DesignError(422, 'This poster has no words on file to check the plate against.');
+    // The caller may state the words itself: the plate check is only as good as the list it compares
+    // against, and a document whose shape this gatherer does not know should not stop the probe.
+    const given = Array.isArray(req.body?.expected) ? req.body.expected.map((x: unknown) => String(x || '').trim()).filter(Boolean).slice(0, 60) : [];
+    const expected = given.length ? given : posterWords(doc);
+    if (!expected.length) throw new DesignError(422, 'This poster has no words on file to check the plate against, and none were given.');
 
     const maxImages = Math.max(2, Math.min(12, Number(req.body?.maxImages) || 6));
     const prompt = typeof req.body?.prompt === 'string' ? req.body.prompt : undefined;

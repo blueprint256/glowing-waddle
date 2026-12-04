@@ -302,6 +302,14 @@ export const probeCost = {
 // --------------------------------------------------------------- can Seedream replace Ideogram?
 
 /**
+ * What this build is, for the /build route.
+ *
+ * Bumped by hand when something lands that a caller needs to know is there. It is a marker, not a
+ * version number: its only job is to answer "is the code I just pushed the code you are running".
+ */
+export const DESIGN_BUILD = 'layerize-probe+posterWords+textRead 2026-12-04';
+
+/**
  * Every line of type the poster sets, which is the list a plate is supposed to come back without.
  *
  * It reads the document's words rather than the scene's layers, because the layers carry geometry
