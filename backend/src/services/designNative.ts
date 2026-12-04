@@ -4,7 +4,7 @@ import { loadPicture } from './postPicture';
 import { seedreamPoster } from './falService';
 import { posterCopy, references, type PosterInput } from './designPoster';
 import { logoPrompt } from './designProbe';
-import { partOfOurs, readText, foundAcross, type TextRead } from './textRead';
+import { foundAcross, readText, sameLine, words, type TextRead } from './textRead';
 import { getProviderKey } from './llmService';
 import { composeDirection, directionText, posterPrompt, typeBrief, POSTER } from '../design/poster';
 import { brandColors } from '../design/scene';
@@ -107,20 +107,40 @@ const MARKERISH = /^(logo|partner\s*\d*)$/i;
 /**
  * What is on this poster that nobody asked for.
  *
- * Three kinds of line are not surplus however little they match the copy. Ours, obviously. A line
- * the reader judged to be lettering inside a mark, because a brand's own name belongs to its logo
- * and a chain that erases part of a trademark is worse than one that leaves a stray word. And,
- * separately, the organisation's and partners' names in any form, as a second guard for when the
- * reader does not think to flag the mark it is reading.
+ * The matching is deliberately asymmetric, and the first two live runs each showed why one half of
+ * it has to be the way it is.
  *
- * Marker words are the exception that is surplus by definition: LOGO and PARTNER 1 were ours to put
- * there and the placement was meant to take them off, so one still showing is a fault to fix.
+ * A line is ours when one of our own lines **contains** it: a block the model set over three lines
+ * comes back as three, and each piece is ours. The reverse does not hold. A read line that contains
+ * one of our lines plus words of its own is not ours — it is our words with something added, which
+ * is precisely the fault being looked for.
+ *
+ * Names and lettering inside a mark match **exactly**, and only exactly. The first run was erasing
+ * the client's wordmark, so the second guarded the brand's name by containment — and the model
+ * promptly invented the tagline "Claude, AI tools for people who make things." The half carrying
+ * the brand name was shielded by that containment and the other half was removed, which left a
+ * dangling scrap of invented marketing on the poster: worse than the whole sentence, and worse than
+ * doing nothing. A wordmark is a short fixed string. Anything longer that merely mentions it is
+ * copy, and copy nobody asked for is surplus.
  */
-export function surplusIn(read: { lines: string[]; logos?: string[] }, ours: string[]): { surplus: string[]; markers: string[] } {
-  const marks = read.logos || [];
-  const inMark = (l: string) => marks.some((g) => partOfOurs(l, [g]) || partOfOurs(g, [l]));
+export function surplusIn(
+  read: { lines: string[]; logos?: string[] },
+  copy: string[],
+  names: string[] = []
+): { surplus: string[]; markers: string[] } {
+  const exactly = (l: string, list: string[]) => list.some((x) => sameLine(x, l));
+  const oursOrPartOf = (l: string) => {
+    const a = words(l);
+    if (!a) return true;
+    return copy.some((c) => {
+      const b = words(c);
+      return b === a || (a.length >= 6 && b.includes(a));
+    });
+  };
   const markers = read.lines.filter((l) => MARKERISH.test(l.trim()));
-  const surplus = read.lines.filter((l) => !MARKERISH.test(l.trim()) && !partOfOurs(l, ours) && !inMark(l));
+  const surplus = read.lines.filter(
+    (l) => !MARKERISH.test(l.trim()) && !oursOrPartOf(l) && !exactly(l, names) && !exactly(l, read.logos || [])
+  );
   return { surplus: [...surplus, ...markers], markers };
 }
 
@@ -200,7 +220,7 @@ export async function nativePoster(input: PosterInput): Promise<NativeResult> {
   // copy saying it, called it surplus and asked the model to erase it. A logo is a trademark, and
   // the one thing this chain must never do is take part of one off.
   const expected = copyLines(copy);
-  const ours = [...expected, input.kit.name, ...marks.map((m) => m.name)].filter(Boolean);
+  const names = [input.kit.name, ...marks.map((m) => m.name)].filter(Boolean);
   const apiKey = await getProviderKey('anthropic').catch(() => null);
   let read: TextRead | undefined;
   let surplus: string[] = [];
@@ -213,7 +233,7 @@ export async function nativePoster(input: PosterInput): Promise<NativeResult> {
     readCost += read.cost;
     // A marker word the placement failed to remove is surplus of a kind we can name, so it is
     // reported as itself rather than as a mystery line.
-    const found = surplusIn(read, ours);
+    const found = surplusIn(read, expected, names);
     surplus = found.surplus;
     if (found.markers.length) notes.push(`The logo placement left ${found.markers.length === 1 ? 'a marker word' : 'marker words'} on the poster: ${found.markers.join(', ')}.`);
     missing = expected.filter((e) => !foundAcross(e, read!.lines));
@@ -233,7 +253,7 @@ export async function nativePoster(input: PosterInput): Promise<NativeResult> {
       current = out.image;
       const after = await readText({ apiKey, image: current, userId: input.userId, promptName: 'Native · read after removal' });
       readCost += after.cost;
-      const left = surplusIn(after, ours).surplus;
+      const left = surplusIn(after, expected, names).surplus;
       removed = { asked: surplus, left };
       // The removal is kept only if it helped. A round that takes a line off and loses two of ours
       // has made the poster worse, and the poster before it is still there to fall back to.

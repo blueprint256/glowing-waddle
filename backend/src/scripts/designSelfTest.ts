@@ -1019,28 +1019,30 @@ async function main() {
       'a removal names the words to take off one by one, rather than asking the model to decide what belongs'
     );
 
-    // The first live run of the native chain read "Claude" off the logo it had just placed, found
-    // no line of copy saying it, called it surplus and asked the model to erase it. A chain that
-    // takes part of a trademark off is worse than one that leaves a stray word standing.
-    const ourWords = ['Night of a Thousand Lanterns', 'RSVP by 30 January', 'Claude'];
-    const seen = {
-      lines: ['Night of a Thousand Lanterns', 'RSVP by 30 January', 'Claude', 'Resperuatly', 'LOGO'],
-      logos: ['Claude']
-    };
-    const found = surplusIn(seen, ourWords);
+    // Both live runs of the native chain turned on this one function, and in opposite directions.
+    // Run one read "Claude" off the logo it had just placed, called it surplus and erased the
+    // wordmark. Run two guarded the name by containment, so when the model invented the tagline
+    // "Claude, AI tools for people who make things." the half carrying the name was shielded and
+    // the other half removed, leaving a scrap of invented marketing on the poster.
+    const ourCopy = ['Night of a Thousand Lanterns', 'Dinner, live music and an auction for clean-water boreholes.', 'RSVP by 30 January'];
+    const theirNames = ['Claude'];
+    const run1 = surplusIn({ lines: ['Claude', 'Resperuatly', 'LOGO'], logos: ['Claude'] }, ourCopy, theirNames);
     check(
-      !found.surplus.includes('Claude') &&
-        found.surplus.includes('Resperuatly') &&
-        // A marker the placement should have taken off is surplus by definition, and named as one.
-        found.surplus.includes('LOGO') && found.markers.includes('LOGO') &&
-        !found.surplus.includes('Night of a Thousand Lanterns'),
-      'lettering inside a logo is never surplus, but a leftover marker word is'
+      !run1.surplus.includes('Claude') && run1.surplus.includes('Resperuatly') &&
+        run1.surplus.includes('LOGO') && run1.markers.includes('LOGO'),
+      'a wordmark is never surplus, but a leftover marker word is'
     );
-    // And with no flag from the reader at all, the brand's own name is still protected by name.
-    const blind = surplusIn({ lines: ['Claude', 'Resperuatly'] }, ourWords);
+    const run2 = surplusIn({ lines: ['Claude', 'Claude, AI tools for people', 'who make things.'], logos: ['Claude'] }, ourCopy, theirNames);
     check(
-      !blind.surplus.includes('Claude') && blind.surplus.includes('Resperuatly'),
-      'the brand\u2019s own name survives even when the reader does not say it is a logo'
+      !run2.surplus.includes('Claude') &&
+        // Our name plus words of its own is copy nobody asked for, not a mark.
+        run2.surplus.includes('Claude, AI tools for people') && run2.surplus.includes('who make things.'),
+      'an invented line is still surplus when it happens to carry the brand name'
+    );
+    const wrapped = surplusIn({ lines: ['Dinner, live music and an auction', 'for clean-water boreholes.'] }, ourCopy, theirNames);
+    check(
+      wrapped.surplus.length === 0,
+      'a line of ours the design set over two is ours in both halves'
     );
 
     // The words a plate must come back without are the document's, not the scene's: the layers hold
