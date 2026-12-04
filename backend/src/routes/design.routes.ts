@@ -531,6 +531,40 @@ router.delete('/brand-kit/fonts/:fontId', isAuthenticated, canManageTasks, async
  * same monthly allowance, and each one says what it will cost before it is asked to spend it.
  */
 /**
+ * Can the model swap the picture in a finished poster and leave the design alone?
+ *
+ * The question behind it is the one the staged architecture turns on next: a poster built around a
+ * guest of honour, where the person is supplied rather than invented. A logo reproduced at
+ * ninety-five per cent passes unnoticed; a face at ninety-five per cent is a different person, and
+ * the likeness belongs to somebody.
+ *
+ * The portrait is drawn to order unless one is given, which keeps a real person out of a test they
+ * did not agree to and has the side benefit that the source is known exactly, so how faithfully it
+ * survives can be judged against it. Pass `portraitUrl` to use a real photograph instead.
+ */
+router.post('/tasks/:id/probe/swap', isAuthenticated, canManageTasks, validateMongoId('id'), checkTaskOwnership, async (req: Request, res: Response) => {
+  try {
+    await assertAllowance(req.user!, 'designs');
+    const { probeSwap } = await import('../services/designProbe');
+    const posterUrl = str(req.body?.posterUrl);
+    if (!posterUrl) throw new DesignError(400, 'Give the poster to change, as posterUrl.');
+    const result = await probeSwap({
+      posterUrl,
+      portraitUrl: str(req.body?.portraitUrl) || undefined,
+      subject: str(req.body?.subject) || undefined,
+      userId: req.user!._id as Id
+    }).catch((e: any) => {
+      throw new DesignError(502, `Swapping the picture failed: ${String(e?.message || e).slice(0, 400)}`);
+    });
+    res.json({ success: true, probe: result });
+  } catch (error) {
+    if (error instanceof DesignError || error instanceof AIError) return fail(res, error, 'Couldn\u2019t swap the picture.');
+    console.error('probe/swap', error);
+    return res.status(500).json({ success: false, message: `Couldn\u2019t swap the picture: ${String((error as any)?.message || error).slice(0, 400)}` });
+  }
+});
+
+/**
  * A poster made the native way, end to end, for comparison against the engine beside it.
  *
  * The three stages have each been measured on their own and never as a chain, which is the only way

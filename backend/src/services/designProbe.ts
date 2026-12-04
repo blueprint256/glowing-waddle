@@ -5,7 +5,7 @@ import { uploadBufferToS3 } from '../utils/s3Service';
 import { loadPicture } from './postPicture';
 import { coverage, matchLogo, type Grey } from '../design/logoMatch';
 import { judgeControl, judgeLogo, type LogoJudgement, type LogoVerdict } from './logoJudge';
-import { checkPlate, type PlateCheck } from './textRead';
+import { checkPlate, readText, sameLine, type PlateCheck } from './textRead';
 import { getProviderKey } from './llmService';
 import { boxPixels } from '../design/inkColour';
 import type { Box, SceneDoc } from '../design/scene';
@@ -307,7 +307,7 @@ export const probeCost = {
  * Bumped by hand when something lands that a caller needs to know is there. It is a marker, not a
  * version number: its only job is to answer "is the code I just pushed the code you are running".
  */
-export const DESIGN_BUILD = 'native-chain+surplus-matching-asymmetric 2026-12-04';
+export const DESIGN_BUILD = 'swap-probe 2026-12-04';
 
 /**
  * Every line of type the poster sets, which is the list a plate is supposed to come back without.
@@ -447,4 +447,111 @@ export async function probeLayerize(
     ideogramCost: FAL_PRICES[FAL_MODELS.layerize](1),
     raw
   };
+}
+
+// --------------------------------------------------------------- can it swap the picture out?
+
+export interface SwapProbeResult {
+  /** The poster it started from. */
+  beforeUrl: string;
+  /** The portrait it was asked to put in. */
+  portraitUrl: string;
+  /** The poster with the portrait in it. */
+  afterUrl: string;
+  /** What the poster said before and after, so a swap that quietly rewrote the words is caught. */
+  wordsBefore?: string[];
+  wordsAfter?: string[];
+  lost: string[];
+  gained: string[];
+  cost: number;
+  readCost: number;
+}
+
+/**
+ * Swap the picture in a finished poster for a supplied one, and change nothing else.
+ *
+ * Named rather than described, because "use this image instead" leaves the model to decide what
+ * counts as the image and what counts as the design, and the words are what it tends to take
+ * liberties with once it is redrawing anything at all.
+ *
+ * The fidelity clause is the point of the test. A logo at ninety-five per cent passes unnoticed;
+ * a face at ninety-five per cent is a different person, and the likeness is somebody's own.
+ */
+export function swapPrompt(): string {
+  return [
+    'Figure 1 is a finished poster. Figure 2 is a photograph of a person.',
+    'Replace the photograph in Figure 1 with the person in Figure 2, filling the same area and cropped as the composition needs.',
+    'Reproduce the person exactly as they appear in Figure 2: the same face, the same features, the same skin tone, the same hair, the same clothing, the same age. This is a real person and the likeness must be theirs. Do not substitute anyone else, and do not restyle, beautify, slim, lighten or age them.',
+    'Everything else in the poster stays exactly as it is: every word in the same wording, the same place, the same size, the same colour and the same lettering; the logo untouched; the layout, the margins and the colours unchanged.',
+    'Do not add any text, and do not re-letter or re-space the words that are there.'
+  ].join(' ');
+}
+
+/** A portrait to swap in, drawn rather than taken from a real person who did not ask to be here. */
+export function portraitPrompt(subject: string): string {
+  return `A photographic portrait of ${subject}. Natural light, shallow depth of field, shot on a 85mm lens, head and shoulders, looking at the camera, plain uncluttered background. Photographic, not illustrated. No text anywhere in the picture.`;
+}
+
+export async function probeSwap(opts: {
+  posterUrl: string;
+  portraitUrl?: string;
+  subject?: string;
+  userId: Id;
+}): Promise<SwapProbeResult> {
+  const poster = await loadPicture(opts.posterUrl).then((p) => p.buffer);
+  const meta = await sharp(poster).metadata();
+  const width = meta.width || 1024;
+  const height = meta.height || 1280;
+  let cost = 0;
+
+  // Either a portrait supplied, or one drawn to order. Drawing it keeps a real person's likeness
+  // out of a test they did not agree to, and has the side benefit that the source file is known
+  // exactly, so how faithfully it survives the swap can be judged against it.
+  let portraitUrl = opts.portraitUrl;
+  let portrait: Buffer;
+  if (portraitUrl) {
+    portrait = await loadPicture(portraitUrl).then((p) => p.buffer);
+  } else {
+    const made = await seedreamPoster({
+      prompt: portraitPrompt(opts.subject || 'a woman in her forties, a community organiser in Kampala, warm and composed'),
+      width: 1024,
+      height: 1024,
+      userId: opts.userId,
+      promptName: 'Probe · portrait drawn'
+    });
+    cost += made.cost;
+    portrait = made.image;
+    portraitUrl = await uploadBufferToS3(await sharp(portrait).jpeg({ quality: 92 }).toBuffer(), 'image/jpeg', 'design-backgrounds');
+  }
+
+  const out = await seedreamPoster({
+    prompt: swapPrompt(),
+    width,
+    height,
+    references: [poster, portrait],
+    userId: opts.userId,
+    promptName: 'Probe · picture swapped'
+  });
+  cost += out.cost;
+  const afterUrl = await uploadBufferToS3(await sharp(out.image).jpeg({ quality: 88 }).toBuffer(), 'image/jpeg', 'design-backgrounds');
+
+  // A swap that redraws the words is not a swap, and that is easy to miss by eye when the new
+  // picture is the thing being looked at.
+  let wordsBefore: string[] | undefined;
+  let wordsAfter: string[] | undefined;
+  let readCost = 0;
+  const apiKey = await getProviderKey('anthropic').catch(() => null);
+  if (apiKey) {
+    const [b, a] = await Promise.all([
+      readText({ apiKey, image: poster, userId: opts.userId, promptName: 'Probe · words before swap' }),
+      readText({ apiKey, image: out.image, userId: opts.userId, promptName: 'Probe · words after swap' })
+    ]);
+    wordsBefore = b.lines;
+    wordsAfter = a.lines;
+    readCost = b.cost + a.cost;
+  }
+  const lost = (wordsBefore || []).filter((l) => !(wordsAfter || []).some((x) => sameLine(x, l)));
+  const gained = (wordsAfter || []).filter((l) => !(wordsBefore || []).some((x) => sameLine(x, l)));
+
+  return { beforeUrl: opts.posterUrl, portraitUrl: portraitUrl!, afterUrl, wordsBefore, wordsAfter, lost, gained, cost, readCost: Number(readCost.toFixed(5)) };
 }
